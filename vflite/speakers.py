@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple, Union
 
 import numpy as np
-import soundfile as sf
 from scipy import signal
 
 from vflite.audio_frontend import (
@@ -40,6 +39,8 @@ def load_audio_16k(
 ) -> np.ndarray:
     """Load mono float32 waveform resampled to `sample_rate` using soundfile+scipy."""
     if isinstance(audio_or_path, (str, Path)):
+        import soundfile as sf
+
         wav, orig_sr = sf.read(str(audio_or_path), dtype="float32")
         if wav.ndim == 2:
             wav = np.mean(wav, axis=1)
