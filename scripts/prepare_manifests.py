@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -29,15 +30,30 @@ def _audio_duration_sec(path: Path) -> float:
         return 0.0
 
 
+def _fast_walk_audio(root: Path, exts: set[str], max_files: int = 0) -> List[Path]:
+    found: List[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            if os.path.splitext(fn)[1].lower() in exts:
+                found.append(Path(dirpath) / fn)
+                if max_files > 0 and len(found) >= max_files:
+                    return found
+    return found
+
+
 def _scan_files_parallel(
     paths: List[Path],
     builder: Callable[[Path, float], UtteranceEntry],
     *,
     min_sec: float = 1.5,
     workers: int = 16,
+    skip_duration: bool = False,
 ) -> List[UtteranceEntry]:
     if not paths:
         return []
+    if skip_duration:
+        return [builder(p, 0.0) for p in paths]
 
     def _check(p: Path) -> Optional[UtteranceEntry]:
         dur = _audio_duration_sec(p)
@@ -51,16 +67,21 @@ def _scan_files_parallel(
 
 
 def scan_librispeech_split(
-    root: Path, split: str, *, min_sec: float = 1.5, workers: int = 16
+    root: Path,
+    split: str,
+    *,
+    min_sec: float = 1.5,
+    workers: int = 16,
+    skip_duration: bool = False,
 ) -> List[UtteranceEntry]:
     split_dir = root / split
     if not split_dir.is_dir():
         return []
-    paths = sorted(split_dir.rglob("*.flac"))
+    paths = _fast_walk_audio(split_dir, {".flac"})
     return _scan_files_parallel(
         paths,
         lambda p, dur: UtteranceEntry(
-            audio_path=str(p.resolve()),
+            audio_path=os.path.abspath(str(p)),
             speaker_id=f"ls_{p.parts[-3]}",
             corpus="librispeech",
             role="clean_target",
@@ -69,19 +90,24 @@ def scan_librispeech_split(
         ),
         min_sec=min_sec,
         workers=workers,
+        skip_duration=skip_duration,
     )
 
 
 def scan_vctk(
-    root: Path, *, min_sec: float = 1.5, workers: int = 16
+    root: Path,
+    *,
+    min_sec: float = 1.5,
+    workers: int = 16,
+    skip_duration: bool = False,
 ) -> List[UtteranceEntry]:
     if not root.is_dir():
         return []
-    paths = sorted(p for p in root.rglob("*") if p.suffix.lower() in AUDIO_EXTS)
+    paths = _fast_walk_audio(root, AUDIO_EXTS)
     return _scan_files_parallel(
         paths,
         lambda p, dur: UtteranceEntry(
-            audio_path=str(p.resolve()),
+            audio_path=os.path.abspath(str(p)),
             speaker_id=f"vctk_{p.parent.name}",
             corpus="vctk",
             role="clean_target",
@@ -90,6 +116,7 @@ def scan_vctk(
         ),
         min_sec=min_sec,
         workers=workers,
+        skip_duration=skip_duration,
     )
 
 
@@ -101,17 +128,16 @@ def scan_generic_speaker_dir(
     min_sec: float = 1.5,
     max_files: int = 0,
     workers: int = 16,
+    skip_duration: bool = False,
 ) -> List[UtteranceEntry]:
     if not root.is_dir():
         return []
     tier = "permissive" if corpus.lower() in PERMISSIVE_CORPORA else "full_research"
-    paths = sorted(p for p in root.rglob("*") if p.suffix.lower() in AUDIO_EXTS)
-    if max_files > 0:
-        paths = paths[:max_files]
+    paths = _fast_walk_audio(root, AUDIO_EXTS, max_files=max_files)
     return _scan_files_parallel(
         paths,
         lambda p, dur: UtteranceEntry(
-            audio_path=str(p.resolve()),
+            audio_path=os.path.abspath(str(p)),
             speaker_id=f"{corpus}_{p.parent.name}",
             corpus=corpus,
             role=role,
@@ -120,20 +146,27 @@ def scan_generic_speaker_dir(
         ),
         min_sec=min_sec,
         workers=workers,
+        skip_duration=skip_duration,
     )
 
 
 def scan_noise_or_rir(
-    root: Path, corpus: str, role: str, *, min_sec: float = 0.05, workers: int = 16
+    root: Path,
+    corpus: str,
+    role: str,
+    *,
+    min_sec: float = 0.05,
+    workers: int = 16,
+    skip_duration: bool = False,
 ) -> List[UtteranceEntry]:
     if not root.is_dir():
         return []
     tier = "permissive" if corpus.lower() in PERMISSIVE_CORPORA else "full_research"
-    paths = sorted(p for p in root.rglob("*") if p.suffix.lower() in AUDIO_EXTS)
+    paths = _fast_walk_audio(root, AUDIO_EXTS)
     return _scan_files_parallel(
         paths,
         lambda p, dur: UtteranceEntry(
-            audio_path=str(p.resolve()),
+            audio_path=os.path.abspath(str(p)),
             speaker_id=f"{corpus}_{role}",
             corpus=corpus,
             role=role,
@@ -142,6 +175,7 @@ def scan_noise_or_rir(
         ),
         min_sec=min_sec,
         workers=workers,
+        skip_duration=skip_duration,
     )
 
 
@@ -185,6 +219,7 @@ def main() -> None:
     parser.add_argument("--rirs-dir", default=None)
     parser.add_argument("--max-per-corpus", type=int, default=0)
     parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--skip-duration", action="store_true")
     args = parser.parse_args()
 
     out_dir = Path(args.output_dir)
@@ -198,9 +233,21 @@ def main() -> None:
     if args.librispeech_dir:
         ls_root = Path(args.librispeech_dir)
         for sp in ("train-clean-100", "train-clean-360", "train-other-500"):
-            clean_train.extend(scan_librispeech_split(ls_root, sp, workers=args.workers))
-        clean_dev.extend(scan_librispeech_split(ls_root, "dev-clean", workers=args.workers))
-        clean_test.extend(scan_librispeech_split(ls_root, "test-clean", workers=args.workers))
+            clean_train.extend(
+                scan_librispeech_split(
+                    ls_root, sp, workers=args.workers, skip_duration=args.skip_duration
+                )
+            )
+        clean_dev.extend(
+            scan_librispeech_split(
+                ls_root, "dev-clean", workers=args.workers, skip_duration=args.skip_duration
+            )
+        )
+        clean_test.extend(
+            scan_librispeech_split(
+                ls_root, "test-clean", workers=args.workers, skip_duration=args.skip_duration
+            )
+        )
 
     if args.mls_dir:
         mls_root = Path(args.mls_dir)
@@ -209,7 +256,11 @@ def main() -> None:
         clean_test.extend(scan_mls_manifest(mls_root / "test_manifest.json"))
 
     if args.vctk_dir:
-        clean_train.extend(scan_vctk(Path(args.vctk_dir), workers=args.workers))
+        clean_train.extend(
+            scan_vctk(
+                Path(args.vctk_dir), workers=args.workers, skip_duration=args.skip_duration
+            )
+        )
 
     if args.libritts_dir:
         clean_train.extend(
@@ -219,6 +270,7 @@ def main() -> None:
                 "clean_target",
                 max_files=args.max_per_corpus,
                 workers=args.workers,
+                skip_duration=args.skip_duration,
             )
         )
 
@@ -231,6 +283,7 @@ def main() -> None:
                 "interferer",
                 max_files=args.max_per_corpus,
                 workers=args.workers,
+                skip_duration=args.skip_duration,
             )
         )
     if args.cnceleb_dir:
@@ -241,6 +294,7 @@ def main() -> None:
                 "interferer",
                 max_files=args.max_per_corpus,
                 workers=args.workers,
+                skip_duration=args.skip_duration,
             )
         )
 
@@ -249,14 +303,24 @@ def main() -> None:
         for sub in ("noise", "music"):
             noises.extend(
                 scan_noise_or_rir(
-                    musan_root / sub, "musan", "noise", min_sec=1.0, workers=args.workers
+                    musan_root / sub,
+                    "musan",
+                    "noise",
+                    min_sec=1.0,
+                    workers=args.workers,
+                    skip_duration=args.skip_duration,
                 )
             )
 
     if args.rirs_dir:
         rirs.extend(
             scan_noise_or_rir(
-                Path(args.rirs_dir), "rirs_noises", "rir", min_sec=0.05, workers=args.workers
+                Path(args.rirs_dir),
+                "rirs_noises",
+                "rir",
+                min_sec=0.05,
+                workers=args.workers,
+                skip_duration=args.skip_duration,
             )
         )
 
