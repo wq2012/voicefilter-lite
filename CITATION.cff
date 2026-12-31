@@ -1,0 +1,175 @@
+cff-version: 1.2.0
+title: "vflite: Open-Source Streaming & Offline VoiceFilter-Lite for Modern ASR"
+message: "If you use this software or its pretrained models, please cite the VoiceFilter-Lite paper series."
+type: software
+authors:
+  - family-names: Wang
+    given-names: Quan
+    orcid: "https://orcid.org/0000-0001-7396-0835"
+repository-code: "https://github.com/wq2012/voicefilter-lite"
+url: "https://github.com/wq2012/voicefilter-lite"
+license: Apache-2.0
+keywords:
+  - target speaker extraction
+  - voicefilter-lite
+  - speech enhancement
+  - speech separation
+  - automatic speech recognition
+  - streaming audio
+  - jax
+  - flax
+  - onnx
+  - tflite
+preferred-citation:
+  type: conference-paper
+  title: "VoiceFilter-Lite: Streaming Targeted Voice Separation for On-Device Speech Recognition"
+  authors:
+    - family-names: Wang
+      given-names: Quan
+    - family-names: Lopez Moreno
+      given-names: Ignacio
+    - family-names: Saglam
+      given-names: Mert
+    - family-names: Wilson
+      given-names: Kevin
+    - family-names: Chiao
+      given-names: Alan
+    - family-names: Liu
+      given-names: Renjie
+    - family-names: He
+      given-names: Yanzhang
+    - family-names: Li
+      given-names: Wei
+    - family-names: Pelecanos
+      given-names: Jason
+    - family-names: Nika
+      given-names: Marily
+    - family-names: Gruenstein
+      given-names: Alexander
+  collection-title: "Proc. Interspeech"
+  year: 2020
+  start: 2677
+  end: 2681
+  identifiers:
+    - type: other
+      value: "arXiv:2009.04323"
+references:
+  - type: conference-paper
+    title: "VoiceFilter: Targeted Voice Separation by Speaker-Conditioned Spectrogram Masking"
+    authors:
+      - family-names: Wang
+        given-names: Quan
+      - family-names: Muckenhirn
+        given-names: Hannah
+      - family-names: Wilson
+        given-names: Kevin
+      - family-names: Sridhar
+        given-names: Prashant
+      - family-names: Wu
+        given-names: Zelin
+      - family-names: Hershey
+        given-names: John
+      - family-names: Saurous
+        given-names: Rif A.
+      - family-names: Weiss
+        given-names: Ron J.
+      - family-names: Jia
+        given-names: Ye
+      - family-names: Lopez Moreno
+        given-names: Ignacio
+    collection-title: "Proc. Interspeech"
+    year: 2019
+    identifiers:
+      - type: other
+        value: "arXiv:1810.04826"
+  - type: conference-paper
+    title: "Multi-user VoiceFilter-Lite via Attentive Speaker Embedding"
+    authors:
+      - family-names: Rikhye
+        given-names: Rajeev
+      - family-names: Wang
+        given-names: Quan
+      - family-names: Liang
+        given-names: Qiao
+      - family-names: He
+        given-names: Yanzhang
+      - family-names: McGraw
+        given-names: Ian
+    collection-title: "Proc. IEEE ASRU"
+    year: 2021
+    identifiers:
+      - type: other
+        value: "arXiv:2107.01201"
+  - type: conference-paper
+    title: "Closing the Gap between Single-User and Multi-User VoiceFilter-Lite"
+    authors:
+      - family-names: Rikhye
+        given-names: Rajeev
+      - family-names: Wang
+        given-names: Quan
+      - family-names: Liang
+        given-names: Qiao
+      - family-names: He
+        given-names: Yanzhang
+      - family-names: McGraw
+        given-names: Ian
+    collection-title: "Proc. Odyssey"
+    year: 2022
+    identifiers:
+      - type: other
+        value: "arXiv:2202.12169"
+  - type: conference-paper
+    title: "Conditional Conformer: Improving Speaker Modulation for Single and Multi-User Speech Enhancement"
+    authors:
+      - family-names: O'Malley
+        given-names: Tom
+      - family-names: Ding
+        given-names: Shaojin
+      - family-names: Narayanan
+        given-names: Arun
+      - family-names: Wang
+        given-names: Quan
+      - family-names: Rikhye
+        given-names: Rajeev
+      - family-names: Liang
+        given-names: Qiao
+      - family-names: He
+        given-names: Yanzhang
+      - family-names: McGraw
+        given-names: Ian
+    collection-title: "Proc. IEEE ICASSP"
+    year: 2023
+  - type: conference-paper
+    title: "A Conformer-Based ASR Frontend For Joint Acoustic Echo Cancellation, Speech Enhancement and Speech Separation"
+    authors:
+      - family-names: O'Malley
+        given-names: Tom
+      - family-names: Narayanan
+        given-names: Arun
+      - family-names: Wang
+        given-names: Quan
+      - family-names: Park
+        given-names: Alex
+      - family-names: Walker
+        given-names: James
+      - family-names: Howard
+        given-names: Nathan
+    collection-title: "Proc. IEEE ASRU"
+    year: 2021
+    identifiers:
+      - type: other
+        value: "arXiv:2111.09935"
+  - type: conference-paper
+    title: "A Universally-Deployable ASR Frontend for Joint Acoustic Echo Cancellation, Speech Enhancement, and Voice Separation"
+    authors:
+      - family-names: O'Malley
+        given-names: Tom
+      - family-names: Narayanan
+        given-names: Arun
+      - family-names: Wang
+        given-names: Quan
+    collection-title: "Proc. Interspeech"
+    year: 2022
+    identifiers:
+      - type: other
+        value: "arXiv:2209.06410"

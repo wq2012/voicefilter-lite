@@ -1,0 +1,57 @@
+name: v1_cond_conformer_waveform_causal
+audio:
+  sample_rate: 16000
+  n_fft: 512
+  win_length: 400
+  hop_length: 160
+  window: hann
+  power_compression: 0.3
+  n_mels: 128
+  mel_variant: whisper_128
+speaker:
+  default_encoder: flaxspeaker_base
+  embedding_dim: 256
+  use_adapter: true
+  adapter_dim: 128
+  multi_user: true
+  max_enrolled_speakers: 6
+  attention_heads: 4
+model:
+  backbone: cond_conformer
+  output_mode: waveform_crm
+  causal: true
+  d_model: 256
+  num_layers: 6
+  num_heads: 4
+  conv_kernel_size: 7
+  ffn_expansion: 4
+  dropout: 0.05
+  max_attention_cache_frames: 100
+  conditioning_type: gated_film
+  adaptive_suppression: true
+  enable_aec: false
+  crm_bound: 2.0
+loss:
+  asymmetric_alpha: 2.0
+  spectral_weight: 1.0
+  complex_weight: 1.0
+  si_sdr_weight: 0.1
+  mel_consistency_weight: 0.5
+  noise_type_weight: 0.1
+  target_absent_weight: 0.2
+data:
+  license_tier: permissive
+  segment_seconds: 4.0
+  enroll_seconds: 4.0
+train:
+  batch_size: 32
+  learning_rate: 0.0003
+  min_learning_rate: 0.00001
+  weight_decay: 0.01
+  warmup_steps: 2000
+  total_steps: 100000
+  grad_clip_norm: 5.0
+  ema_decay: 0.999
+  eval_every_steps: 5000
+  save_every_steps: 10000
+  seed: 42

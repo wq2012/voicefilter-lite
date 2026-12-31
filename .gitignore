@@ -1,0 +1,34 @@
+# Python / venv
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+.pytype/
+.coverage
+htmlcov/
+
+# Local data, outputs, checkpoints, scratch
+data/
+runs/
+outputs/
+exports/
+*.wav
+*.flac
+*.mp3
+*.onnx
+*.tflite
+*.safetensors
+*.msgpack
+*.npz
+*.npy
+*.ckpt
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store

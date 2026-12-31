@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vflite"
+version = "0.1.0"
+description = "Open-source streaming & offline VoiceFilter-Lite for target speaker extraction, multi-user speech enhancement, and modern ASR frontends (JAX/Flax training, zero-JAX ONNX/TFLite deployment)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Quan Wang", email = "quanw@google.com"},
+]
+# Zero-JAX, zero-PyTorch, zero-TensorFlow runtime dependencies for end users.
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "soundfile>=0.12.0",
+    "pyyaml>=6.0",
+    "onnxruntime>=1.17",
+    "huggingface-hub>=0.20.0",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://github.com/wq2012/voicefilter-lite"
+Repository = "https://github.com/wq2012/voicefilter-lite"
+"Bug Tracker" = "https://github.com/wq2012/voicefilter-lite/issues"
+
+[project.optional-dependencies]
+train = [
+    "jax>=0.4.30",
+    "jaxlib>=0.4.30",
+    "flax>=0.8.0",
+    "optax>=0.2.0",
+    "tensorstore<0.1.79; python_version < '3.11'",
+    "safetensors>=0.4.0",
+]
+export = [
+    "jax>=0.4.30",
+    "flax>=0.8.0",
+    "onnx>=1.15,<1.18; python_version < '3.11'",
+    "onnx>=1.15; python_version >= '3.11'",
+    "tensorflow>=2.15",
+    "tf2onnx>=1.16",
+]
+eval = [
+    "jiwer>=3.0",
+    "pesq>=0.0.4",
+    "pystoi>=0.4.1",
+]
+dev = [
+    "pytest>=8.0",
+    "flake8>=7.0",
+]
+
+[project.scripts]
+vflite = "vflite.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["vflite*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
