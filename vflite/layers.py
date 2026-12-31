@@ -79,20 +79,8 @@ class AttentiveSpeakerPool(nn.Module):
         acoustic_h: jnp.ndarray,
         speaker_embs: jnp.ndarray,
         speaker_mask: Optional[jnp.ndarray] = None,
-    ) -> Tuple[jnp.ndarray, jnp.ndarray]:
-        """Compute frame-level speaker conditioning `(B, T, embed_dim)` and weights.
-
-        Args:
-          acoustic_h: Acoustic hidden features `(B, T, D_h)`.
-          speaker_embs: Enrolled embeddings `(B, K, embed_dim)` (or `(B, embed_dim)`).
-          speaker_mask: Optional binary mask `(B, K)` (1 = valid enrolled user).
-
-        Returns:
-          Tuple of:
-            - `cond`: `(B, T, embed_dim)` frame-level speaker conditioning vector.
-            - `attn_weights`: `(B, T, K + 1)` attention weights (slot 0 = dummy)
-              when `multi_user=True`, else `(B, T, 1)` ones.
-        """
+    ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+        """Compute frame-level speaker conditioning `(B, T, embed_dim)`, weights, and logits."""
         if speaker_embs.ndim == 2:
             speaker_embs = speaker_embs[:, None, :]
         bsz, t_len, _ = acoustic_h.shape
@@ -102,12 +90,17 @@ class AttentiveSpeakerPool(nn.Module):
             # Classic single-user broadcast (slot 0).
             cond = jnp.broadcast_to(speaker_embs[:, :1, :], (bsz, t_len, self.embed_dim))
             weights = jnp.ones((bsz, t_len, 1), dtype=acoustic_h.dtype)
-            return cond, weights
+            logits = jnp.zeros((bsz, t_len, 1), dtype=acoustic_h.dtype)
+            return cond, weights, logits
 
-        dummy = self.param(
+        # Unit-norm learnable dummy embedding on the exact same hypersphere as enrolled users.
+        dummy_raw = self.param(
             "dummy_embedding",
-            nn.initializers.normal(stddev=0.02),
+            nn.initializers.normal(stddev=0.1),
             (1, 1, self.embed_dim),
+        )
+        dummy = dummy_raw / jnp.sqrt(
+            jnp.sum(jnp.square(dummy_raw), axis=-1, keepdims=True) + 1e-12
         )
         dummy_b = jnp.broadcast_to(dummy, (bsz, 1, self.embed_dim))
         keys_raw = jnp.concatenate([dummy_b, speaker_embs], axis=1)  # (B, K+1, D_e)
@@ -122,7 +115,8 @@ class AttentiveSpeakerPool(nn.Module):
         head_dim = max(self.embed_dim // self.num_heads, 8)
         proj_dim = head_dim * self.num_heads
 
-        q = nn.Dense(proj_dim, use_bias=False, name="q_proj")(acoustic_h)
+        h_norm = nn.LayerNorm(name="q_ln")(acoustic_h)
+        q = nn.Dense(proj_dim, use_bias=False, name="q_proj")(h_norm)
         k = nn.Dense(proj_dim, use_bias=False, name="k_proj")(keys_raw)
         v = nn.Dense(proj_dim, use_bias=False, name="v_proj")(keys_raw)
 
@@ -130,26 +124,38 @@ class AttentiveSpeakerPool(nn.Module):
         k = k.reshape(bsz, k_spk + 1, self.num_heads, head_dim)
         v = v.reshape(bsz, k_spk + 1, self.num_heads, head_dim)
 
-        scale = 1.0 / math.sqrt(float(head_dim))
-        logits = jnp.einsum("bthd,bkhd->bhtk", q, k) * scale
+        # Cosine QK-normalized attention with learnable head temperature prevents
+        # norm-mismatch collapse onto the dummy slot.
+        q = q / jnp.sqrt(jnp.sum(jnp.square(q), axis=-1, keepdims=True) + 1e-6)
+        k = k / jnp.sqrt(jnp.sum(jnp.square(k), axis=-1, keepdims=True) + 1e-6)
+        log_scale = self.param(
+            "log_scale",
+            nn.initializers.constant(math.log(6.0)),
+            (1, self.num_heads, 1, 1),
+        )
+        scale = jnp.minimum(jnp.exp(log_scale), 25.0)
+        raw_logits = jnp.einsum("bthd,bkhd->bhtk", q, k) * scale
         mask_bias = jnp.where(full_valid[:, None, None, :], 0.0, -1e9)
-        probs = jax.nn.softmax(logits + mask_bias, axis=-1)  # (B, H, T, K+1)
+        masked_logits = raw_logits + mask_bias
+        probs = jax.nn.softmax(masked_logits, axis=-1)  # (B, H, T, K+1)
 
         ctx = jnp.einsum("bhtk,bkhd->bthd", probs, v)
         ctx = ctx.reshape(bsz, t_len, proj_dim)
         cond = nn.Dense(self.embed_dim, name="out_proj")(ctx)
         mean_weights = jnp.mean(probs, axis=1)  # (B, T, K+1)
-        return cond, mean_weights
+        mean_logits = jnp.mean(raw_logits, axis=1)  # (B, T, K+1)
+        return cond, mean_weights, mean_logits
 
 
 class SpeakerModulation(nn.Module):
     """Condition acoustic features `(B, T, D)` on frame-level speaker vector `(B, T, D_e)`.
 
-    Uses normalized, bounded residual conditioning (AdaLN-Zero style) so speaker
-    bias can never overwhelm the acoustic residual stream across deep stacks:
-      - `gated_film`: `h + sigmoid(gate - 2) * (tanh(gamma) * LN(h) + tanh(beta))`
-      - `film`:       `h + tanh(gamma) * LN(h) + tanh(beta)` (zero-initialized)
-      - `concat`:     `h + Dense([LN(h), LN(cond)])` (zero-initialized)
+    Uses normalized, `tanh`-bounded residual conditioning so speaker bias can
+    never overwhelm the acoustic residual stream across deep stacks while
+    preserving strong gradients into the speaker encoder/adapter from step 1:
+      - `gated_film`: `h + sigmoid(gate) * (tanh(gamma) * LN(h) + tanh(beta))`
+      - `film`:       `h + tanh(gamma) * LN(h) + tanh(beta)`
+      - `concat`:     `h + tanh(Dense([LN(h), LN(cond)]))`
     """
 
     d_model: int
@@ -159,18 +165,19 @@ class SpeakerModulation(nn.Module):
     def __call__(self, h: jnp.ndarray, cond: jnp.ndarray) -> jnp.ndarray:
         h_norm = nn.LayerNorm(name="pre_ln")(h)
         c_norm = nn.LayerNorm(name="cond_ln")(cond)
+        small_init = nn.initializers.normal(stddev=0.02)
         if self.conditioning_type == "concat":
             delta = nn.Dense(
                 self.d_model,
-                kernel_init=nn.initializers.zeros,
+                kernel_init=small_init,
                 bias_init=nn.initializers.zeros,
                 name="concat_proj",
             )(jnp.concatenate([h_norm, c_norm], axis=-1))
-            return h + delta
+            return h + jnp.tanh(delta)
         if self.conditioning_type == "film":
             gb = nn.Dense(
                 2 * self.d_model,
-                kernel_init=nn.initializers.zeros,
+                kernel_init=small_init,
                 bias_init=nn.initializers.zeros,
                 name="film_proj",
             )(c_norm)
@@ -179,12 +186,12 @@ class SpeakerModulation(nn.Module):
         if self.conditioning_type == "gated_film":
             gbg = nn.Dense(
                 3 * self.d_model,
-                kernel_init=nn.initializers.zeros,
+                kernel_init=small_init,
                 bias_init=nn.initializers.zeros,
                 name="gated_film_proj",
             )(c_norm)
             gamma, beta, gate = jnp.split(gbg, 3, axis=-1)
-            return h + jax.nn.sigmoid(gate - 2.0) * (
+            return h + jax.nn.sigmoid(gate) * (
                 jnp.tanh(gamma) * h_norm + jnp.tanh(beta)
             )
         raise ValueError(f"Unsupported conditioning_type={self.conditioning_type!r}")
@@ -452,24 +459,41 @@ class StreamingLSTMStack(nn.Module):
     causal: bool = True
     conditioning_type: str = "gated_film"
     dropout: float = 0.05
+    multi_user: bool = True
+    attention_heads: int = 4
 
     @nn.compact
     def __call__(
         self,
         x: jnp.ndarray,
-        cond: jnp.ndarray,
+        cond_init: jnp.ndarray,
         cache: Optional[Dict[str, Any]] = None,
         *,
+        speaker_embs: Optional[jnp.ndarray] = None,
+        speaker_mask: Optional[jnp.ndarray] = None,
         deterministic: bool = True,
-    ) -> Tuple[jnp.ndarray, Optional[Dict[str, Any]]]:
+    ) -> Tuple[jnp.ndarray, Optional[Dict[str, Any]], Optional[jnp.ndarray], Optional[jnp.ndarray]]:
         bsz = x.shape[0]
         h = x
         next_layers: Dict[str, Tuple[jnp.ndarray, jnp.ndarray]] = {}
+        last_weights: Optional[jnp.ndarray] = None
+        all_logits = []
 
         for idx in range(self.num_layers):
+            if idx == 0 or speaker_embs is None:
+                cond_l = cond_init
+            else:
+                cond_l, spk_w, spk_logits = AttentiveSpeakerPool(
+                    embed_dim=int(speaker_embs.shape[-1]),
+                    num_heads=self.attention_heads,
+                    multi_user=self.multi_user,
+                    name=f"speaker_pool_{idx}",
+                )(h, speaker_embs, speaker_mask)
+                last_weights = spk_w
+                all_logits.append(spk_logits)
             h = SpeakerModulation(
                 self.d_model, self.conditioning_type, name=f"spk_mod_{idx}"
-            )(h, cond)
+            )(h, cond_l)
             if self.causal:
                 cell = nn.OptimizedLSTMCell(features=self.d_model, name=f"lstm_{idx}")
                 if cache is None or f"layer_{idx}" not in cache:
@@ -498,4 +522,5 @@ class StreamingLSTMStack(nn.Module):
             h = nn.LayerNorm(name=f"ln_{idx}")(h)
             h = nn.Dropout(rate=self.dropout)(h, deterministic=deterministic)
 
-        return h, (next_layers if self.causal else None)
+        mean_logits = jnp.mean(jnp.stack(all_logits, axis=0), axis=0) if all_logits else None
+        return h, (next_layers if self.causal else None), last_weights, mean_logits

@@ -141,6 +141,8 @@ def make_train_step(
                 batch["target_features"],
                 target_present=batch["target_present"],
                 has_speech_interferer=batch.get("has_speech_interferer"),
+                target_slot=batch.get("target_slot"),
+                speaker_mask=batch.get("speaker_mask"),
             )
 
         (_, metrics), grads = jax.value_and_grad(loss_fn, has_aux=True)(state.params)

@@ -536,12 +536,16 @@ class DynamicMixtureGenerator:
             self.cfg, noisy_wav, target_ref, ref_wav=ref_wav, stft=self.stft
         )
 
+        target_slot = (
+            0 if target_present < 0.5 else (1 + enrolled_ids.index(target_spk))
+        )
         out: Dict[str, np.ndarray] = {
             "noisy_features": noisy_feat,
             "target_features": target_feat,
             "speaker_embs": enrolled_embs,
             "speaker_mask": enrolled_mask,
             "target_present": np.float32(target_present),
+            "target_slot": np.int32(target_slot),
             "has_speech_interferer": np.float32(has_speech_interferer),
             "noisy_wav": noisy_wav,
             "target_wav": target_ref,

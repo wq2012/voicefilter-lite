@@ -85,13 +85,14 @@ class ModelConfig:
 class LossConfig:
     """Multi-objective loss configuration including Asymmetric L2 & Mel loss."""
 
-    asymmetric_alpha: float = 2.0
+    asymmetric_alpha: float = 1.25
     spectral_weight: float = 1.0
     complex_weight: float = 1.0
-    si_sdr_weight: float = 0.1
+    si_sdr_weight: float = 0.02
     mel_consistency_weight: float = 0.5
     noise_type_weight: float = 0.1
-    target_absent_weight: float = 0.2
+    target_absent_weight: float = 0.25
+    speaker_attn_weight: float = 0.2
 
 
 @dataclass
@@ -120,13 +121,13 @@ class TrainConfig:
     """Optimizer, schedule, and checkpointing configuration."""
 
     batch_size: int = 32
-    learning_rate: float = 3e-4
+    learning_rate: float = 1e-3
     min_learning_rate: float = 1e-5
     weight_decay: float = 1e-2
-    warmup_steps: int = 1000
+    warmup_steps: int = 1500
     total_steps: int = 50000
     grad_clip_norm: float = 5.0
-    ema_decay: float = 0.999
+    ema_decay: float = 0.995
     eval_every_steps: int = 2000
     save_every_steps: int = 5000
     seed: int = 42

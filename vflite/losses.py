@@ -14,10 +14,13 @@ from __future__ import annotations
 
 from typing import Dict, Optional, Tuple
 
+import jax
 import jax.numpy as jnp
 
 from vflite.audio_frontend import (
     build_mel_filterbank,
+    make_analysis_window,
+    make_cola_synthesis_window,
     preemphasis_magnitude_response,
 )
 from vflite.configs import VFLiteConfig
@@ -120,6 +123,38 @@ def differentiable_asr_mel_loss(
     return 0.5 * (loss_whisper + loss_kaldi)
 
 
+def compressed_crm_to_wav_jax(
+    comp_ri: jnp.ndarray,
+    *,
+    n_fft: int = 512,
+    win_length: int = 400,
+    hop_length: int = 160,
+    window: str = "hann",
+    power: float = 0.3,
+    eps: float = 1e-7,
+) -> jnp.ndarray:
+    """Differentiable JAX causal COLA-normalized inverse STFT for `(B, T, F, 2)`."""
+    re = comp_ri[..., 0]
+    im = comp_ri[..., 1]
+    mag_c = jnp.sqrt(re * re + im * im + eps * eps)
+    scale = jnp.power(jnp.maximum(mag_c, eps), (1.0 / power) - 1.0)
+    spec = jax.lax.complex(re * scale, im * scale)  # (B, T, F)
+
+    w_a = make_analysis_window(win_length, window=window)
+    w_s = jnp.asarray(make_cola_synthesis_window(w_a, hop_length), dtype=jnp.float32)
+    frames = jnp.fft.irfft(spec, n=n_fft, axis=-1)[..., :win_length] * w_s  # (B, T, W)
+
+    bsz, t_len, _ = frames.shape
+    total_len = (t_len - 1) * hop_length + win_length
+    idx = (
+        jnp.arange(t_len, dtype=jnp.int32)[:, None] * hop_length
+        + jnp.arange(win_length, dtype=jnp.int32)[None, :]
+    )  # (T, W)
+    wav_pad = jnp.zeros((bsz, total_len), dtype=jnp.float32).at[:, idx].add(frames)
+    pad_left = win_length - hop_length
+    return wav_pad[:, pad_left : pad_left + t_len * hop_length]
+
+
 def safe_si_sdr_loss(
     pred_wav: jnp.ndarray,
     target_wav: jnp.ndarray,
@@ -154,6 +189,8 @@ def compute_vflite_loss(
     *,
     target_present: jnp.ndarray,
     has_speech_interferer: Optional[jnp.ndarray] = None,
+    target_slot: Optional[jnp.ndarray] = None,
+    speaker_mask: Optional[jnp.ndarray] = None,
 ) -> Tuple[jnp.ndarray, Dict[str, jnp.ndarray]]:
     """Compute unified multi-objective loss and per-term diagnostic metrics."""
     lcfg = cfg.loss
@@ -201,6 +238,29 @@ def compute_vflite_loss(
             )
             metrics["loss_mel"] = mel_l
             total = total + lcfg.mel_consistency_weight * mel_l
+
+        if lcfg.si_sdr_weight > 0.0:
+            pred_wav = compressed_crm_to_wav_jax(
+                enhanced,
+                n_fft=acfg.n_fft,
+                win_length=acfg.win_length,
+                hop_length=acfg.hop_length,
+                window=acfg.window,
+                power=acfg.power_compression,
+                eps=acfg.eps,
+            )
+            tgt_wav = compressed_crm_to_wav_jax(
+                target_features,
+                n_fft=acfg.n_fft,
+                win_length=acfg.win_length,
+                hop_length=acfg.hop_length,
+                window=acfg.window,
+                power=acfg.power_compression,
+                eps=acfg.eps,
+            )
+            sisdr_l = safe_si_sdr_loss(pred_wav, tgt_wav, present_mask)
+            metrics["loss_sisdr"] = sisdr_l
+            total = total + lcfg.si_sdr_weight * sisdr_l
 
     elif mode == "stft_mag":
         spec_l = asymmetric_l2_loss(
@@ -267,6 +327,52 @@ def compute_vflite_loss(
         )
         metrics["loss_noise_type"] = bce
         total = total + lcfg.noise_type_weight * bce
+
+    # Multi-user contextual speaker-selection auxiliary cross-entropy loss
+    # (Rikhye et al., ASRU 2021 / Odyssey 2022): supervises slot 0 (dummy) on
+    # target-absent utterances and slot (1 + target_idx) on active target frames.
+    if (
+        cfg.speaker.multi_user
+        and lcfg.speaker_attn_weight > 0.0
+        and target_slot is not None
+        and "speaker_attn_logits" in outputs
+    ):
+        spk_logits = outputs["speaker_attn_logits"]  # (B, T, K+1)
+        bsz, t_len, k_plus_1 = spk_logits.shape
+        if speaker_mask is not None:
+            valid = jnp.concatenate(
+                [jnp.ones((bsz, 1), dtype=jnp.bool_), speaker_mask > 0.5], axis=1
+            )
+            spk_logits = jnp.where(valid[:, None, :], spk_logits, -1e9)
+        log_probs = jax.nn.log_softmax(spk_logits, axis=-1)  # (B, T, K+1)
+        slot_idx = jnp.clip(target_slot.astype(jnp.int32), 0, k_plus_1 - 1)
+        nll = -jnp.take_along_axis(
+            log_probs, slot_idx[:, None, None], axis=-1
+        ).squeeze(-1)  # (B, T)
+
+        # Weight all frames when target is absent; weight active speech frames
+        # when target is present so silent pauses do not fight the dummy slot.
+        if mode == "waveform_crm":
+            tgt_e = jnp.sqrt(
+                jnp.mean(
+                    jnp.square(target_features[..., 0])
+                    + jnp.square(target_features[..., 1]),
+                    axis=-1,
+                )
+                + 1e-8
+            )
+        elif mode == "stft_mag":
+            tgt_e = jnp.sqrt(jnp.mean(jnp.square(target_features), axis=-1) + 1e-8)
+        else:
+            tgt_e = jnp.ones((bsz, t_len), dtype=jnp.float32)
+        utt_mean_e = jnp.mean(tgt_e, axis=-1, keepdims=True) + 1e-6
+        active_frame = (tgt_e > 0.25 * utt_mean_e).astype(jnp.float32)
+        frame_w = jnp.where(
+            present_mask[:, None] > 0.5, active_frame, jnp.ones_like(active_frame)
+        )
+        attn_ce = jnp.sum(nll * frame_w) / jnp.maximum(jnp.sum(frame_w), 1.0)
+        metrics["loss_spk_attn"] = attn_ce
+        total = total + lcfg.speaker_attn_weight * attn_ce
 
     metrics["loss_total"] = total
     return total, metrics

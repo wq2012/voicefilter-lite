@@ -183,29 +183,62 @@ class VoiceFilterLite(nn.Module):
             spk_proj = spk_raw / norm
             cond_dim = int(spk_proj.shape[-1])
 
-        # 3. Multi-user Attentive Speaker Pooling (strictly frame-wise)
-        cond, speaker_weights = AttentiveSpeakerPool(
-            embed_dim=cond_dim,
-            num_heads=scfg.attention_heads,
-            multi_user=scfg.multi_user,
-            name="speaker_pool",
-        )(h, spk_proj, speaker_mask)
+        # 3. Layer-0 enrolled speaker summary (undiluted for K=1) + per-layer contextual
+        # multi-user attentive speaker selection inside blocks 1..L-1 (strictly frame-wise
+        # on contextualized hidden states -> zero extra streaming cache, bit-exact streaming!).
+        if scfg.multi_user:
+            if speaker_mask is None:
+                m_f = jnp.ones((bsz, spk_proj.shape[1], 1), dtype=h.dtype)
+            else:
+                m_f = (speaker_mask > 0.5).astype(h.dtype)[:, :, None]
+            e_mean = jnp.sum(spk_proj * m_f, axis=1, keepdims=True) / jnp.maximum(
+                jnp.sum(m_f, axis=1, keepdims=True), 1.0
+            )
+            e_mean = e_mean / jnp.sqrt(
+                jnp.sum(jnp.square(e_mean), axis=-1, keepdims=True) + 1e-12
+            )
+            cond_init = jnp.broadcast_to(e_mean, (bsz, t_len, cond_dim))
+        else:
+            cond_init = jnp.broadcast_to(spk_proj[:, :1, :], (bsz, t_len, cond_dim))
 
         # 4. Backbone (Conditional Conformer OR Streaming LSTM)
         next_cache: Optional[Dict[str, Any]]
+        speaker_weights: Optional[jnp.ndarray] = None
+        speaker_attn_logits: Optional[jnp.ndarray] = None
         if mcfg.backbone == "lstm":
-            h, next_cache = StreamingLSTMStack(
+            h, next_cache, speaker_weights, speaker_attn_logits = StreamingLSTMStack(
                 d_model=mcfg.d_model,
                 num_layers=mcfg.num_layers,
                 causal=mcfg.causal,
                 conditioning_type=mcfg.conditioning_type,
                 dropout=mcfg.dropout,
+                multi_user=scfg.multi_user,
+                attention_heads=scfg.attention_heads,
                 name="lstm_backbone",
-            )(h, cond, cache, deterministic=deterministic)
+            )(
+                h,
+                cond_init,
+                cache,
+                speaker_embs=spk_proj,
+                speaker_mask=speaker_mask,
+                deterministic=deterministic,
+            )
         elif mcfg.backbone == "cond_conformer":
             next_blocks: Dict[str, Any] = {}
+            all_logits = []
             for idx in range(mcfg.num_layers):
                 block_cache = None if cache is None else cache.get(f"block_{idx}")
+                if idx == 0:
+                    cond_l = cond_init
+                else:
+                    cond_l, spk_w, spk_logits = AttentiveSpeakerPool(
+                        embed_dim=cond_dim,
+                        num_heads=scfg.attention_heads,
+                        multi_user=scfg.multi_user,
+                        name=f"speaker_pool_{idx}",
+                    )(h, spk_proj, speaker_mask)
+                    speaker_weights = spk_w
+                    all_logits.append(spk_logits)
                 h, next_block_cache = ConditionalConformerBlock(
                     d_model=mcfg.d_model,
                     num_heads=mcfg.num_heads,
@@ -216,15 +249,25 @@ class VoiceFilterLite(nn.Module):
                     conditioning_type=mcfg.conditioning_type,
                     dropout=mcfg.dropout,
                     name=f"conformer_{idx}",
-                )(h, cond, block_cache, deterministic=deterministic)
+                )(h, cond_l, block_cache, deterministic=deterministic)
                 if mcfg.causal:
                     next_blocks[f"block_{idx}"] = next_block_cache
             next_cache = next_blocks if mcfg.causal else None
+            if all_logits:
+                speaker_attn_logits = jnp.mean(jnp.stack(all_logits, axis=0), axis=0)
         else:
             raise ValueError(f"Unsupported backbone={mcfg.backbone!r}")
 
+        if speaker_weights is None:
+            k_out = spk_proj.shape[1] + 1 if scfg.multi_user else 1
+            speaker_weights = jnp.full(
+                (bsz, t_len, k_out), 1.0 / float(k_out), dtype=h.dtype
+            )
+
         # 5. Adaptive suppression noise-type head (optional)
         outputs: Dict[str, jnp.ndarray] = {"speaker_weights": speaker_weights}
+        if speaker_attn_logits is not None:
+            outputs["speaker_attn_logits"] = speaker_attn_logits
         if mcfg.adaptive_suppression:
             noise_logits = nn.Dense(1, name="noise_type_head")(h)
             outputs["noise_type_logits"] = noise_logits

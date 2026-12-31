@@ -228,3 +228,16 @@ def test_sharded_audio_pool_roundtrip(tmp_path):
     w2 = loader(pool_full.entries[1].audio_path)
     assert w1.shape == (1600,) and w2.shape == (2400,)
     assert np.allclose(w1, a1.astype(np.float32) / 32768.0, atol=1e-6)
+
+
+def test_jax_differentiable_istft_matches_numpy():
+    from vflite.audio_frontend import CausalSTFT, compress_complex_spec
+    from vflite.losses import compressed_crm_to_wav_jax
+
+    stft = CausalSTFT(512, 400, 160)
+    rng = np.random.default_rng(42)
+    wav = rng.normal(0.0, 0.1, size=(2, 8000)).astype(np.float32)
+    specs = np.stack([compress_complex_spec(stft.stft(w), 0.3) for w in wav], axis=0)
+    rec = np.asarray(compressed_crm_to_wav_jax(jnp.asarray(specs)))
+    assert rec.shape == wav.shape
+    assert np.max(np.abs(rec[:, 400:-400] - wav[:, 400:-400])) < 1e-4
