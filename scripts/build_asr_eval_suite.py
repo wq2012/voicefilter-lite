@@ -49,6 +49,8 @@ def main() -> None:
     parser.add_argument("--rirs-manifest", default=None)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--num-per-condition", type=int, default=40)
+    parser.add_argument("--min-sec", type=float, default=2.5)
+    parser.add_argument("--max-sec", type=float, default=8.0)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
 
@@ -58,12 +60,18 @@ def main() -> None:
     transcripts = _load_librispeech_transcripts(test_root)
 
     by_spk: Dict[str, List[Tuple[Path, str]]] = defaultdict(list)
+    by_spk_enroll: Dict[str, List[Path]] = defaultdict(list)
     for flac in sorted(test_root.rglob("*.flac")):
         utt_id = flac.stem
         if utt_id in transcripts:
             spk = f"ls_{flac.parts[-3]}"
-            by_spk[spk].append((flac, transcripts[utt_id]))
-    speakers = sorted(s for s, items in by_spk.items() if len(items) >= 3)
+            dur = float(sf.info(str(flac)).duration)
+            by_spk_enroll[spk].append(flac)
+            if args.min_sec <= dur <= args.max_sec:
+                by_spk[spk].append((flac, transcripts[utt_id]))
+    speakers = sorted(
+        s for s, items in by_spk.items() if len(items) >= 2 and len(by_spk_enroll[s]) >= 3
+    )
     if len(speakers) < 8:
         raise RuntimeError(f"Expected >= 8 speakers in {test_root}, found {len(speakers)}")
 
@@ -99,14 +107,12 @@ def main() -> None:
         for idx in range(args.num_per_condition):
             tgt_spk = speakers[int(rng.integers(0, len(speakers)))]
             tgt_utts = by_spk[tgt_spk]
-            chosen = rng.choice(len(tgt_utts), size=2, replace=False)
-            enroll_path, _ = tgt_utts[int(chosen[0])]
-            tgt_path, tgt_text = tgt_utts[int(chosen[1])]
+            tgt_path, tgt_text = tgt_utts[int(rng.integers(0, len(tgt_utts)))]
+            enroll_candidates = [p for p in by_spk_enroll[tgt_spk] if p != tgt_path]
+            enroll_path = enroll_candidates[int(rng.integers(0, len(enroll_candidates)))]
 
             clean = load_audio_16k(tgt_path, sample_rate=sr)
-            if clean.size > 8 * sr:
-                clean = clean[: 8 * sr]
-            # Normalize clean target RMS to 0.08
+            # Normalize clean target RMS to 0.08 (never crop target speech).
             r_clean = _rms(clean)
             if r_clean > 1e-6:
                 clean = (clean * (0.08 / r_clean)).astype(np.float32)

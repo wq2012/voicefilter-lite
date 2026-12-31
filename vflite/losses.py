@@ -103,14 +103,18 @@ def differentiable_asr_mel_loss(
     p_pow = jnp.square(jnp.maximum(pred_mag_linear, 0.0))
     t_pow = jnp.square(jnp.maximum(target_mag_linear, 0.0))
 
-    p_wmel = jnp.log10(jnp.maximum(jnp.matmul(p_pow, fb_whisper), 1e-7))
-    t_wmel = jnp.log10(jnp.maximum(jnp.matmul(t_pow, fb_whisper), 1e-7))
+    # Power-law compressed Mel consistency (0.15 on power == 0.30 on amplitude):
+    # smooth bounded gradients even on silence/target-absent bins, matching the
+    # exact numerical scale of `complex_compressed_stft_loss` without 1/x spikes.
+    eps_pow = 1e-6
+    p_wmel = jnp.power(jnp.matmul(p_pow, fb_whisper) + eps_pow, 0.15)
+    t_wmel = jnp.power(jnp.matmul(t_pow, fb_whisper) + eps_pow, 0.15)
     loss_whisper = asymmetric_l2_loss(p_wmel, t_wmel, alpha=asymmetric_alpha)
 
     p_kpow = jnp.square(jnp.maximum(pred_mag_linear, 0.0) * preemph_gain)
     t_kpow = jnp.square(jnp.maximum(target_mag_linear, 0.0) * preemph_gain)
-    p_kmel = jnp.log(jnp.maximum(jnp.matmul(p_kpow, fb_kaldi), 1e-7))
-    t_kmel = jnp.log(jnp.maximum(jnp.matmul(t_kpow, fb_kaldi), 1e-7))
+    p_kmel = jnp.power(jnp.matmul(p_kpow, fb_kaldi) + eps_pow, 0.15)
+    t_kmel = jnp.power(jnp.matmul(t_kpow, fb_kaldi) + eps_pow, 0.15)
     loss_kaldi = asymmetric_l2_loss(p_kmel, t_kmel, alpha=asymmetric_alpha)
 
     return 0.5 * (loss_whisper + loss_kaldi)

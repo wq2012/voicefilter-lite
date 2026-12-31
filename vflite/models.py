@@ -17,6 +17,7 @@ Supports:
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional, Tuple
 
 from flax import linen as nn
@@ -231,7 +232,11 @@ class VoiceFilterLite(nn.Module):
         # 6. Output head
         if mcfg.output_mode == "waveform_crm":
             raw = nn.Dense(freq_bins * 2, name="mask_head")(h)
-            mask = mcfg.crm_bound * jnp.tanh(raw.reshape(bsz, t_len, freq_bins, 2))
+            raw_ri = raw.reshape(bsz, t_len, freq_bins, 2)
+            # Center initial real-mask logit near identity `(1 + 0j)` for clean startup.
+            id_bias = math.atanh(min(1.0 / max(float(mcfg.crm_bound), 1.05), 0.95))
+            raw_ri = raw_ri + jnp.asarray([id_bias, 0.0], dtype=raw_ri.dtype)
+            mask = mcfg.crm_bound * jnp.tanh(raw_ri)
             enhanced = _apply_complex_mask(
                 noisy_features, mask, suppression_strength=suppression_strength
             )

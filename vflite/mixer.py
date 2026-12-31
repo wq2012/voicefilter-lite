@@ -586,7 +586,7 @@ class ShardedAudioPool:
                 tier = str(tiers[i])
                 if license_tier == "permissive" and tier != "permissive":
                     continue
-                key = f"shard://{shard_idx}/{i}"
+                key = f"{role}://{shard_idx}/{i}"
                 dur = float(offsets[i + 1] - offsets[i]) / 16000.0
                 self._lookup[key] = (shard_idx, i)
                 self.entries.append(

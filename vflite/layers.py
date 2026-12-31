@@ -145,10 +145,11 @@ class AttentiveSpeakerPool(nn.Module):
 class SpeakerModulation(nn.Module):
     """Condition acoustic features `(B, T, D)` on frame-level speaker vector `(B, T, D_e)`.
 
-    Supports:
-      - `film`: `(1 + gamma) * h + beta` (Odyssey 2022 / ICASSP 2023)
-      - `gated_film`: `h + sigmoid(gate) * (gamma * h + beta)` (stable residual FiLM)
-      - `concat`: linear projection of `[h, cond]`
+    Uses normalized, bounded residual conditioning (AdaLN-Zero style) so speaker
+    bias can never overwhelm the acoustic residual stream across deep stacks:
+      - `gated_film`: `h + sigmoid(gate - 2) * (tanh(gamma) * LN(h) + tanh(beta))`
+      - `film`:       `h + tanh(gamma) * LN(h) + tanh(beta)` (zero-initialized)
+      - `concat`:     `h + Dense([LN(h), LN(cond)])` (zero-initialized)
     """
 
     d_model: int
@@ -156,18 +157,36 @@ class SpeakerModulation(nn.Module):
 
     @nn.compact
     def __call__(self, h: jnp.ndarray, cond: jnp.ndarray) -> jnp.ndarray:
+        h_norm = nn.LayerNorm(name="pre_ln")(h)
+        c_norm = nn.LayerNorm(name="cond_ln")(cond)
         if self.conditioning_type == "concat":
-            return nn.Dense(self.d_model, name="concat_proj")(
-                jnp.concatenate([h, cond], axis=-1)
-            )
+            delta = nn.Dense(
+                self.d_model,
+                kernel_init=nn.initializers.zeros,
+                bias_init=nn.initializers.zeros,
+                name="concat_proj",
+            )(jnp.concatenate([h_norm, c_norm], axis=-1))
+            return h + delta
         if self.conditioning_type == "film":
-            gb = nn.Dense(2 * self.d_model, name="film_proj")(cond)
+            gb = nn.Dense(
+                2 * self.d_model,
+                kernel_init=nn.initializers.zeros,
+                bias_init=nn.initializers.zeros,
+                name="film_proj",
+            )(c_norm)
             gamma, beta = jnp.split(gb, 2, axis=-1)
-            return (1.0 + gamma) * h + beta
+            return h + jnp.tanh(gamma) * h_norm + jnp.tanh(beta)
         if self.conditioning_type == "gated_film":
-            gbg = nn.Dense(3 * self.d_model, name="gated_film_proj")(cond)
+            gbg = nn.Dense(
+                3 * self.d_model,
+                kernel_init=nn.initializers.zeros,
+                bias_init=nn.initializers.zeros,
+                name="gated_film_proj",
+            )(c_norm)
             gamma, beta, gate = jnp.split(gbg, 3, axis=-1)
-            return h + jax.nn.sigmoid(gate) * (gamma * h + beta)
+            return h + jax.nn.sigmoid(gate - 2.0) * (
+                jnp.tanh(gamma) * h_norm + jnp.tanh(beta)
+            )
         raise ValueError(f"Unsupported conditioning_type={self.conditioning_type!r}")
 
 
