@@ -12,16 +12,30 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from vflite.mixer import load_manifest_jsonl
-from vflite.speakers import ONNXSpeakerEncoder
+from vflite.speakers import ONNXSpeakerEncoder, load_audio_16k
 
 _WORKER_ENCODER: Optional[ONNXSpeakerEncoder] = None
+_WORKER_MAX_SAMPLES: int = 0
 
 
-def _init_worker(encoder_id: str, encoder_dir: Optional[str]) -> None:
-    global _WORKER_ENCODER
+def _init_worker(
+    encoder_id: str,
+    encoder_dir: Optional[str],
+    intra_threads: int,
+    max_samples: int,
+) -> None:
+    global _WORKER_ENCODER, _WORKER_MAX_SAMPLES
+    _WORKER_MAX_SAMPLES = int(max_samples)
     _WORKER_ENCODER = ONNXSpeakerEncoder.from_pretrained(
         encoder_id, local_model_dir=encoder_dir
     )
+    if intra_threads != 2:
+        _WORKER_ENCODER = ONNXSpeakerEncoder(
+            _WORKER_ENCODER.onnx_path,
+            family=_WORKER_ENCODER.family,
+            encoder_id=_WORKER_ENCODER.encoder_id,
+            intra_op_num_threads=intra_threads,
+        )
 
 
 def _extract_speaker(item: Tuple[str, List[str]]) -> Tuple[str, Optional[np.ndarray]]:
@@ -30,7 +44,10 @@ def _extract_speaker(item: Tuple[str, List[str]]) -> Tuple[str, Optional[np.ndar
     vecs = []
     for p in paths:
         try:
-            vecs.append(_WORKER_ENCODER.embed(p))
+            wav = load_audio_16k(p, sample_rate=16000)
+            if _WORKER_MAX_SAMPLES > 0 and wav.size > _WORKER_MAX_SAMPLES:
+                wav = wav[:_WORKER_MAX_SAMPLES]
+            vecs.append(_WORKER_ENCODER.embed(wav))
         except Exception:
             continue
     if not vecs:
@@ -46,8 +63,10 @@ def main() -> None:
     parser.add_argument("--output", required=True)
     parser.add_argument("--encoder", default="flaxspeaker_base")
     parser.add_argument("--encoder-dir", default=None)
-    parser.add_argument("--max-utts-per-speaker", type=int, default=4)
-    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--max-utts-per-speaker", type=int, default=3)
+    parser.add_argument("--max-enroll-sec", type=float, default=5.0)
+    parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--intra-threads", type=int, default=1)
     args = parser.parse_args()
 
     by_spk: Dict[str, List[str]] = defaultdict(list)
@@ -60,10 +79,11 @@ def main() -> None:
     # Ensure model file is cached before spawning workers.
     _ = ONNXSpeakerEncoder.from_pretrained(args.encoder, local_model_dir=args.encoder_dir)
     items = sorted(by_spk.items())
+    max_samples = int(round(args.max_enroll_sec * 16000)) if args.max_enroll_sec > 0 else 0
     emb_dict: Dict[str, np.ndarray] = {}
 
     if args.workers <= 1:
-        _init_worker(args.encoder, args.encoder_dir)
+        _init_worker(args.encoder, args.encoder_dir, args.intra_threads, max_samples)
         for idx, item in enumerate(items, start=1):
             spk, arr = _extract_speaker(item)
             if arr is not None:
@@ -74,7 +94,7 @@ def main() -> None:
         with ProcessPoolExecutor(
             max_workers=args.workers,
             initializer=_init_worker,
-            initargs=(args.encoder, args.encoder_dir),
+            initargs=(args.encoder, args.encoder_dir, args.intra_threads, max_samples),
         ) as pool:
             for idx, (spk, arr) in enumerate(pool.map(_extract_speaker, items), start=1):
                 if arr is not None:
