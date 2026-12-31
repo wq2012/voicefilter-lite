@@ -21,7 +21,7 @@ model:
   output_mode: waveform_crm
   causal: true
   d_model: 256
-  num_layers: 6
+  num_layers: 4
   num_heads: 4
   conv_kernel_size: 7
   ffn_expansion: 4

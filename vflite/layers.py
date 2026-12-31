@@ -197,6 +197,61 @@ class SpeakerModulation(nn.Module):
         raise ValueError(f"Unsupported conditioning_type={self.conditioning_type!r}")
 
 
+class CausalConv2d(nn.Module):
+    """2D time-frequency convolution with bit-exact causal streaming state.
+
+    When `causal=True`:
+      - Maintains an explicit `(B, kt - 1, F_in, C_in)` left-frame buffer along
+        the time axis (zero lookahead) and symmetric padding along frequency `F`.
+      - Offline full-utterance and arbitrary chunk-by-chunk streaming execution
+        are mathematically identical (< 1e-5 float32 tolerance).
+    When `causal=False`:
+      - Standard symmetric `SAME` 2D convolution over `(T, F)` with `next_cache=None`.
+    """
+
+    features: int
+    kt: int = 3
+    kf: int = 5
+    sf: int = 1
+    causal: bool = True
+
+    @nn.compact
+    def __call__(
+        self,
+        x: jnp.ndarray,
+        cache: Optional[jnp.ndarray] = None,
+    ) -> Tuple[jnp.ndarray, Optional[jnp.ndarray]]:
+        bsz, _, f_in, c_in = x.shape
+        pad_f_l = (self.kf - 1) // 2
+        pad_f_r = self.kf - 1 - pad_f_l
+        if self.causal:
+            pad_t = self.kt - 1
+            if cache is None:
+                cache = jnp.zeros((bsz, pad_t, f_in, c_in), dtype=x.dtype)
+            x_t = jnp.concatenate([cache, x], axis=1)
+            next_cache = x_t[:, -pad_t:, :, :] if pad_t > 0 else cache
+            x_pad = jnp.pad(x_t, ((0, 0), (0, 0), (pad_f_l, pad_f_r), (0, 0)))
+            y = nn.Conv(
+                features=self.features,
+                kernel_size=(self.kt, self.kf),
+                strides=(1, self.sf),
+                padding="VALID",
+                name="conv2d",
+            )(x_pad)
+            return y, next_cache
+        pad_t_l = (self.kt - 1) // 2
+        pad_t_r = self.kt - 1 - pad_t_l
+        x_pad = jnp.pad(x, ((0, 0), (pad_t_l, pad_t_r), (pad_f_l, pad_f_r), (0, 0)))
+        y = nn.Conv(
+            features=self.features,
+            kernel_size=(self.kt, self.kf),
+            strides=(1, self.sf),
+            padding="VALID",
+            name="conv2d",
+        )(x_pad)
+        return y, None
+
+
 class DepthwiseConvModule(nn.Module):
     """Conformer depthwise conv module supporting exact causal streaming & non-causal.
 
@@ -441,11 +496,11 @@ class ConditionalConformerBlock(nn.Module):
         )(x, conv_cache, deterministic=deterministic)
         x = x + conv_out
 
-        # 5. Second half-step FFN + final LayerNorm
+        # 5. Second half-step FFN (pure Pre-LN residual stream — no per-block
+        # Post-LN, preventing static speaker bias from attenuating time-variation)
         x = x + 0.5 * FeedForwardModule(
             self.d_model, self.ffn_expansion, self.dropout, name="ffn2"
         )(x, deterministic=deterministic)
-        x = nn.LayerNorm(name="final_ln")(x)
 
         next_cache = {"attn": next_attn, "conv": next_conv} if self.causal else None
         return x, next_cache
@@ -494,6 +549,7 @@ class StreamingLSTMStack(nn.Module):
             h = SpeakerModulation(
                 self.d_model, self.conditioning_type, name=f"spk_mod_{idx}"
             )(h, cond_l)
+            h_in = nn.LayerNorm(name=f"ln_{idx}")(h)
             if self.causal:
                 cell = nn.OptimizedLSTMCell(features=self.d_model, name=f"lstm_{idx}")
                 if cache is None or f"layer_{idx}" not in cache:
@@ -505,9 +561,9 @@ class StreamingLSTMStack(nn.Module):
                     carry = cache[f"layer_{idx}"]
                 # Scan over time axis using Flax nn.RNN
                 rnn = nn.RNN(cell, return_carry=True, name=f"rnn_{idx}")
-                carry, out = rnn(h, initial_carry=carry)
+                carry, out = rnn(h_in, initial_carry=carry)
                 next_layers[f"layer_{idx}"] = carry
-                h = h + out
+                h = h + nn.Dropout(rate=self.dropout)(out, deterministic=deterministic)
             else:
                 fwd_cell = nn.OptimizedLSTMCell(
                     features=self.d_model // 2, name=f"fwd_lstm_{idx}"
@@ -515,12 +571,12 @@ class StreamingLSTMStack(nn.Module):
                 bwd_cell = nn.OptimizedLSTMCell(
                     features=self.d_model // 2, name=f"bwd_lstm_{idx}"
                 )
-                fwd_out = nn.RNN(fwd_cell, name=f"fwd_rnn_{idx}")(h)
-                bwd_out = nn.RNN(bwd_cell, reverse=True, name=f"bwd_rnn_{idx}")(h)
-                h = h + jnp.concatenate([fwd_out, bwd_out], axis=-1)
-
-            h = nn.LayerNorm(name=f"ln_{idx}")(h)
-            h = nn.Dropout(rate=self.dropout)(h, deterministic=deterministic)
+                fwd_out = nn.RNN(fwd_cell, name=f"fwd_rnn_{idx}")(h_in)
+                bwd_out = nn.RNN(bwd_cell, reverse=True, name=f"bwd_rnn_{idx}")(h_in)
+                h = h + nn.Dropout(rate=self.dropout)(
+                    jnp.concatenate([fwd_out, bwd_out], axis=-1),
+                    deterministic=deterministic,
+                )
 
         mean_logits = jnp.mean(jnp.stack(all_logits, axis=0), axis=0) if all_logits else None
         return h, (next_layers if self.causal else None), last_weights, mean_logits

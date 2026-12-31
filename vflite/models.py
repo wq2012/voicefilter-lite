@@ -27,10 +27,39 @@ import jax.numpy as jnp
 from vflite.configs import VFLiteConfig
 from vflite.layers import (
     AttentiveSpeakerPool,
+    CausalConv2d,
     ConditionalConformerBlock,
     StreamingLSTMStack,
     SwappableSpeakerAdapter,
 )
+
+# 2D TF-UNet channel pyramid (encoder downsamples along F only; stride=1 on T).
+_UNET_CHANNELS = (32, 48, 64, 64, 32)
+_UNET_STRIDES = (1, 2, 2, 2, 2)
+
+
+def _tf_input_channels(cfg: VFLiteConfig) -> int:
+    """Return input channel count for the 2D TF-UNet / frequency stem."""
+    mode = cfg.model.output_mode
+    base = 4 if mode == "waveform_crm" else (2 if mode == "stft_mag" else 1)
+    return base * 3 if cfg.model.enable_aec else base
+
+
+def _freq_dims(cfg: VFLiteConfig) -> Tuple[int, ...]:
+    """Compute frequency-axis sizes across the 5-level 2D TF-UNet encoder."""
+    mode = cfg.model.output_mode
+    if mode in ("waveform_crm", "stft_mag"):
+        f0 = int(cfg.audio.freq_bins)
+    elif mode == "mel128":
+        f0 = 128
+    else:
+        f0 = 80
+    dims = [f0]
+    f = f0
+    for sf in _UNET_STRIDES:
+        f = (f + sf - 1) // sf
+        dims.append(f)
+    return tuple(dims)  # (f0, f1, f2, f3, f4, f5)
 
 
 def input_feature_dim(cfg: VFLiteConfig) -> int:
@@ -64,17 +93,40 @@ def init_streaming_cache(
     head_dim = d_model // cfg.model.num_heads
     pad_len = cfg.model.conv_kernel_size - 1
     w = cfg.model.max_attention_cache_frames
-    layers_cache: Dict[str, Any] = {}
-    for i in range(cfg.model.num_layers):
-        layers_cache[f"block_{i}"] = {
+    f_dims = _freq_dims(cfg)
+    c_in0 = _tf_input_channels(cfg)
+    enc_in_ch = (c_in0,) + _UNET_CHANNELS[:-1]
+    enc_cache = {
+        f"e{i + 1}": jnp.zeros((batch_size, 2, f_dims[i], enc_in_ch[i]), dtype=dtype)
+        for i in range(5)
+    }
+    blocks_cache = {
+        f"block_{i}": {
             "attn": {
-                "k": jnp.zeros((batch_size, w, cfg.model.num_heads, head_dim), dtype=dtype),
-                "v": jnp.zeros((batch_size, w, cfg.model.num_heads, head_dim), dtype=dtype),
+                "k": jnp.zeros(
+                    (batch_size, w, cfg.model.num_heads, head_dim), dtype=dtype
+                ),
+                "v": jnp.zeros(
+                    (batch_size, w, cfg.model.num_heads, head_dim), dtype=dtype
+                ),
                 "valid_len": jnp.zeros((batch_size,), dtype=jnp.int32),
             },
             "conv": jnp.zeros((batch_size, pad_len, d_model), dtype=dtype),
         }
-    return layers_cache
+        for i in range(cfg.model.num_layers)
+    }
+    # Decoder levels d4..d1 concat upsampled prev + skip e4..e1
+    dec_specs = [
+        ("d4", f_dims[4], _UNET_CHANNELS[4] + _UNET_CHANNELS[3]),
+        ("d3", f_dims[3], _UNET_CHANNELS[3] + _UNET_CHANNELS[2]),
+        ("d2", f_dims[2], _UNET_CHANNELS[2] + _UNET_CHANNELS[1]),
+        ("d1", f_dims[1], _UNET_CHANNELS[1] + _UNET_CHANNELS[0]),
+    ]
+    dec_cache = {
+        name: jnp.zeros((batch_size, 2, f_sz, c_sz), dtype=dtype)
+        for name, f_sz, c_sz in dec_specs
+    }
+    return {"enc": enc_cache, "blocks": blocks_cache, "dec": dec_cache}
 
 
 def _apply_complex_mask(
@@ -142,28 +194,48 @@ class VoiceFilterLite(nn.Module):
         mcfg = self.cfg.model
         scfg = self.cfg.speaker
 
-        # 1. Flatten acoustic input to (B, T, F_in)
+        # 1. Phase-invariant time-frequency input representation (mag + log-mag +
+        # complex Re/Im for waveform_crm; mag + log-mag for stft_mag).
+        eps = self.cfg.audio.eps
         if mcfg.output_mode == "waveform_crm":
             bsz, t_len, freq_bins, _ = noisy_features.shape
-            x_in = noisy_features.reshape(bsz, t_len, freq_bins * 2)
+            mag = jnp.sqrt(
+                jnp.square(noisy_features[..., 0])
+                + jnp.square(noisy_features[..., 1])
+                + eps * eps
+            )
+            log_mag = jnp.log(mag + 1e-4) * 0.25
+            feat_tf = jnp.concatenate(
+                [mag[..., None], log_mag[..., None], noisy_features], axis=-1
+            )  # (B, T, F, 4)
+        elif mcfg.output_mode == "stft_mag":
+            bsz, t_len, freq_bins = noisy_features.shape
+            log_mag = jnp.log(jnp.maximum(noisy_features, 0.0) + 1e-4) * 0.25
+            feat_tf = jnp.stack([noisy_features, log_mag], axis=-1)  # (B, T, F, 2)
         else:
             bsz, t_len, freq_bins = noisy_features.shape
-            x_in = noisy_features
+            feat_tf = noisy_features[..., None]  # (B, T, M, 1)
 
-        # V2 Joint AEC branch: fuse mic signal + far-end reference + elementwise match
+        # V2 Joint AEC branch: fuse mic + far-end reference + cross-spectral product
         if mcfg.enable_aec:
             if ref_features is None:
-                ref_flat = jnp.zeros_like(x_in)
+                ref_tf = jnp.zeros_like(feat_tf)
             elif mcfg.output_mode == "waveform_crm":
-                ref_flat = ref_features.reshape(bsz, t_len, freq_bins * 2)
+                r_mag = jnp.sqrt(
+                    jnp.square(ref_features[..., 0])
+                    + jnp.square(ref_features[..., 1])
+                    + eps * eps
+                )
+                r_log = jnp.log(r_mag + 1e-4) * 0.25
+                ref_tf = jnp.concatenate(
+                    [r_mag[..., None], r_log[..., None], ref_features], axis=-1
+                )
+            elif mcfg.output_mode == "stft_mag":
+                r_log = jnp.log(jnp.maximum(ref_features, 0.0) + 1e-4) * 0.25
+                ref_tf = jnp.stack([ref_features, r_log], axis=-1)
             else:
-                ref_flat = ref_features
-            x_in = jnp.concatenate([x_in, ref_flat, x_in * ref_flat], axis=-1)
-
-        # Frame-wise input stem (strictly frame-wise -> streaming exact)
-        h = nn.Dense(mcfg.d_model, name="input_proj")(x_in)
-        h = nn.LayerNorm(name="input_ln")(h)
-        h = nn.silu(h)
+                ref_tf = ref_features[..., None]
+            feat_tf = jnp.concatenate([feat_tf, ref_tf, feat_tf * ref_tf], axis=-1)
 
         # 2. Speaker embedding projection (Scheme B swappable adapter OR direct)
         if speaker_embs.ndim == 2:
@@ -183,14 +255,11 @@ class VoiceFilterLite(nn.Module):
             spk_proj = spk_raw / norm
             cond_dim = int(spk_proj.shape[-1])
 
-        # 3. Layer-0 enrolled speaker summary (undiluted for K=1) + per-layer contextual
-        # multi-user attentive speaker selection inside blocks 1..L-1 (strictly frame-wise
-        # on contextualized hidden states -> zero extra streaming cache, bit-exact streaming!).
         if scfg.multi_user:
             if speaker_mask is None:
-                m_f = jnp.ones((bsz, spk_proj.shape[1], 1), dtype=h.dtype)
+                m_f = jnp.ones((bsz, spk_proj.shape[1], 1), dtype=feat_tf.dtype)
             else:
-                m_f = (speaker_mask > 0.5).astype(h.dtype)[:, :, None]
+                m_f = (speaker_mask > 0.5).astype(feat_tf.dtype)[:, :, None]
             e_mean = jnp.sum(spk_proj * m_f, axis=1, keepdims=True) / jnp.maximum(
                 jnp.sum(m_f, axis=1, keepdims=True), 1.0
             )
@@ -201,11 +270,29 @@ class VoiceFilterLite(nn.Module):
         else:
             cond_init = jnp.broadcast_to(spk_proj[:, :1, :], (bsz, t_len, cond_dim))
 
-        # 4. Backbone (Conditional Conformer OR Streaming LSTM)
+        # 3 & 4. Backbone:
+        #   - `cond_conformer`: 2D Causal/Non-Causal TF-UNet + Bottleneck Conditional
+        #     Conformer with per-layer contextual cosine multi-user attention & multi-scale
+        #     decoder FiLM (preserves exact time-frequency harmonic/formant resolution).
+        #   - `lstm`: Lightweight frame-wise frequency-conv stem + Pre-LN LSTM stack.
         next_cache: Optional[Dict[str, Any]]
         speaker_weights: Optional[jnp.ndarray] = None
         speaker_attn_logits: Optional[jnp.ndarray] = None
+        d1_tf: Optional[jnp.ndarray] = None
+
         if mcfg.backbone == "lstm":
+            c_in = feat_tf.shape[-1]
+            stem = feat_tf.reshape(bsz * t_len, freq_bins, c_in)
+            stem = nn.silu(
+                nn.Conv(features=16, kernel_size=(5,), padding="SAME", name="freq_conv1")(stem)
+            )
+            stem = nn.silu(
+                nn.Conv(
+                    features=8, kernel_size=(5,), strides=(2,), padding="SAME", name="freq_conv2"
+                )(stem)
+            )
+            h = nn.silu(nn.Dense(mcfg.d_model, name="input_proj")(stem.reshape(bsz, t_len, -1)))
+            h_stem = h
             h, next_cache, speaker_weights, speaker_attn_logits = StreamingLSTMStack(
                 d_model=mcfg.d_model,
                 num_layers=mcfg.num_layers,
@@ -223,11 +310,39 @@ class VoiceFilterLite(nn.Module):
                 speaker_mask=speaker_mask,
                 deterministic=deterministic,
             )
+            h = nn.LayerNorm(name="backbone_final_ln")(h + h_stem)
+            h_global = h
         elif mcfg.backbone == "cond_conformer":
+            enc_c_in = None if cache is None else cache.get("enc")
+            blk_c_in = None if cache is None else cache.get("blocks")
+            dec_c_in = None if cache is None else cache.get("dec")
+
+            # 2D TF-UNet Encoder (downsamples along F only; stride=1 on T)
+            enc_feats = []
+            next_enc: Dict[str, Any] = {}
+            cur = feat_tf
+            for idx, (ch, sf) in enumerate(zip(_UNET_CHANNELS, _UNET_STRIDES), start=1):
+                c_prev = None if enc_c_in is None else enc_c_in.get(f"e{idx}")
+                cur, c_next = CausalConv2d(
+                    features=ch, kt=3, kf=5, sf=sf, causal=mcfg.causal, name=f"enc_e{idx}"
+                )(cur, c_prev)
+                cur = nn.silu(cur)
+                enc_feats.append(cur)
+                if mcfg.causal:
+                    next_enc[f"e{idx}"] = c_next
+
+            e1, e2, e3, e4, e5 = enc_feats
+            f_bot = int(e5.shape[2])
+            h = nn.Dense(mcfg.d_model, name="input_proj")(
+                e5.reshape((bsz, t_len, f_bot * _UNET_CHANNELS[4]))
+            )
+
+            # Bottleneck Conditional Conformer with contextual multi-user attention
             next_blocks: Dict[str, Any] = {}
             all_logits = []
+            cond_l = cond_init
             for idx in range(mcfg.num_layers):
-                block_cache = None if cache is None else cache.get(f"block_{idx}")
+                block_cache = None if blk_c_in is None else blk_c_in.get(f"block_{idx}")
                 if idx == 0:
                     cond_l = cond_init
                 else:
@@ -252,16 +367,54 @@ class VoiceFilterLite(nn.Module):
                 )(h, cond_l, block_cache, deterministic=deterministic)
                 if mcfg.causal:
                     next_blocks[f"block_{idx}"] = next_block_cache
-            next_cache = next_blocks if mcfg.causal else None
+
+            h_global = nn.LayerNorm(name="backbone_final_ln")(h)
             if all_logits:
                 speaker_attn_logits = jnp.mean(jnp.stack(all_logits, axis=0), axis=0)
+
+            # 2D TF-UNet Decoder with full-resolution skips & multi-scale speaker FiLM
+            d_cur = nn.silu(
+                nn.Dense(f_bot * _UNET_CHANNELS[4], name="bot_out")(h_global)
+            ).reshape(bsz, t_len, f_bot, _UNET_CHANNELS[4])
+
+            next_dec: Dict[str, Any] = {}
+            dec_stages = [
+                ("d4", e4, _UNET_CHANNELS[3]),
+                ("d3", e3, _UNET_CHANNELS[2]),
+                ("d2", e2, _UNET_CHANNELS[1]),
+                ("d1", e1, _UNET_CHANNELS[0]),
+            ]
+            for d_name, skip, out_ch in dec_stages:
+                x_up = jnp.repeat(d_cur, 2, axis=2)[:, :, : int(skip.shape[2]), :]
+                cat = jnp.concatenate([x_up, skip], axis=-1)
+                c_prev = None if dec_c_in is None else dec_c_in.get(d_name)
+                y, c_next = CausalConv2d(
+                    features=out_ch, kt=3, kf=5, sf=1, causal=mcfg.causal, name=f"dec_{d_name}"
+                )(cat, c_prev)
+                if mcfg.causal:
+                    next_dec[d_name] = c_next
+                c_norm = nn.LayerNorm(name=f"dec_{d_name}_cln")(cond_l)
+                gb = nn.Dense(
+                    2 * out_ch,
+                    kernel_init=nn.initializers.normal(stddev=0.02),
+                    name=f"dec_{d_name}_film",
+                )(c_norm)[:, :, None, :]
+                gamma, beta = jnp.split(gb, 2, axis=-1)
+                d_cur = nn.silu(y * (1.0 + jnp.tanh(gamma)) + 0.5 * jnp.tanh(beta))
+
+            d1_tf = d_cur  # (B, T, F, 32)
+            next_cache = (
+                {"enc": next_enc, "blocks": next_blocks, "dec": next_dec}
+                if mcfg.causal
+                else None
+            )
         else:
             raise ValueError(f"Unsupported backbone={mcfg.backbone!r}")
 
         if speaker_weights is None:
             k_out = spk_proj.shape[1] + 1 if scfg.multi_user else 1
             speaker_weights = jnp.full(
-                (bsz, t_len, k_out), 1.0 / float(k_out), dtype=h.dtype
+                (bsz, t_len, k_out), 1.0 / float(k_out), dtype=h_global.dtype
             )
 
         # 5. Adaptive suppression noise-type head (optional)
@@ -269,37 +422,108 @@ class VoiceFilterLite(nn.Module):
         if speaker_attn_logits is not None:
             outputs["speaker_attn_logits"] = speaker_attn_logits
         if mcfg.adaptive_suppression:
-            noise_logits = nn.Dense(1, name="noise_type_head")(h)
+            noise_logits = nn.Dense(1, name="noise_type_head")(h_global)
             outputs["noise_type_logits"] = noise_logits
 
         # 6. Output head
-        if mcfg.output_mode == "waveform_crm":
-            raw = nn.Dense(freq_bins * 2, name="mask_head")(h)
-            raw_ri = raw.reshape(bsz, t_len, freq_bins, 2)
-            # Center initial real-mask logit near identity `(1 + 0j)` for clean startup.
-            id_bias = math.atanh(min(1.0 / max(float(mcfg.crm_bound), 1.05), 0.95))
-            raw_ri = raw_ri + jnp.asarray([id_bias, 0.0], dtype=raw_ri.dtype)
-            mask = mcfg.crm_bound * jnp.tanh(raw_ri)
-            enhanced = _apply_complex_mask(
-                noisy_features, mask, suppression_strength=suppression_strength
-            )
-        elif mcfg.output_mode == "stft_mag":
-            raw = nn.Dense(freq_bins, name="mask_head")(h)
-            mask = jax.nn.sigmoid(raw)
-            alpha = jnp.asarray(suppression_strength, dtype=noisy_features.dtype)
-            eff_mask = (1.0 - alpha) + alpha * mask
-            enhanced = noisy_features * eff_mask
-        elif mcfg.output_mode in ("mel128", "mel80"):
-            out_bins = 128 if mcfg.output_mode == "mel128" else 80
-            # VoiceFilter-Lite feature-domain mask/residual enhancement
-            mask = jax.nn.sigmoid(nn.Dense(out_bins, name="mask_head")(h))
-            residual = nn.Dense(out_bins, name="residual_head")(h)
-            alpha = jnp.asarray(suppression_strength, dtype=noisy_features.dtype)
-            # In log-Mel space, attenuation shifts downward; residual refines clean speech
-            delta = residual - (1.0 - mask) * 2.0
-            enhanced = noisy_features + alpha * delta
+        small_head_init = nn.initializers.normal(stddev=0.02)
+        if d1_tf is not None:
+            if mcfg.output_mode == "waveform_crm":
+                raw_ri = nn.Conv(
+                    features=2,
+                    kernel_size=(1, 1),
+                    kernel_init=small_head_init,
+                    bias_init=nn.initializers.zeros,
+                    name="mask_head",
+                )(d1_tf)
+                id_bias = math.atanh(min(1.0 / max(float(mcfg.crm_bound), 1.05), 0.95))
+                raw_ri = raw_ri + jnp.asarray([id_bias, 0.0], dtype=raw_ri.dtype)
+                mask = mcfg.crm_bound * jnp.tanh(raw_ri)
+                enhanced = _apply_complex_mask(
+                    noisy_features, mask, suppression_strength=suppression_strength
+                )
+            elif mcfg.output_mode == "stft_mag":
+                raw = nn.Conv(
+                    features=1,
+                    kernel_size=(1, 1),
+                    kernel_init=small_head_init,
+                    bias_init=nn.initializers.zeros,
+                    name="mask_head",
+                )(d1_tf)[..., 0]
+                mask = jax.nn.sigmoid(raw)
+                alpha = jnp.asarray(suppression_strength, dtype=noisy_features.dtype)
+                eff_mask = (1.0 - alpha) + alpha * mask
+                enhanced = noisy_features * eff_mask
+            elif mcfg.output_mode in ("mel128", "mel80"):
+                mask = jax.nn.sigmoid(
+                    nn.Conv(
+                        features=1,
+                        kernel_size=(1, 1),
+                        kernel_init=small_head_init,
+                        bias_init=nn.initializers.zeros,
+                        name="mask_head",
+                    )(d1_tf)[..., 0]
+                )
+                residual = nn.Conv(
+                    features=1,
+                    kernel_size=(1, 1),
+                    kernel_init=small_head_init,
+                    bias_init=nn.initializers.zeros,
+                    name="residual_head",
+                )(d1_tf)[..., 0]
+                alpha = jnp.asarray(suppression_strength, dtype=noisy_features.dtype)
+                delta = residual - (1.0 - mask) * 2.0
+                enhanced = noisy_features + alpha * delta
+            else:
+                raise ValueError(f"Unsupported output_mode={mcfg.output_mode!r}")
         else:
-            raise ValueError(f"Unsupported output_mode={mcfg.output_mode!r}")
+            h_head = nn.silu(nn.Dense(mcfg.d_model, name="head_proj")(h_global))
+            if mcfg.output_mode == "waveform_crm":
+                raw = nn.Dense(
+                    freq_bins * 2,
+                    kernel_init=small_head_init,
+                    bias_init=nn.initializers.zeros,
+                    name="mask_head",
+                )(h_head)
+                raw_ri = raw.reshape(bsz, t_len, freq_bins, 2)
+                id_bias = math.atanh(min(1.0 / max(float(mcfg.crm_bound), 1.05), 0.95))
+                raw_ri = raw_ri + jnp.asarray([id_bias, 0.0], dtype=raw_ri.dtype)
+                mask = mcfg.crm_bound * jnp.tanh(raw_ri)
+                enhanced = _apply_complex_mask(
+                    noisy_features, mask, suppression_strength=suppression_strength
+                )
+            elif mcfg.output_mode == "stft_mag":
+                raw = nn.Dense(
+                    freq_bins,
+                    kernel_init=small_head_init,
+                    bias_init=nn.initializers.zeros,
+                    name="mask_head",
+                )(h_head)
+                mask = jax.nn.sigmoid(raw)
+                alpha = jnp.asarray(suppression_strength, dtype=noisy_features.dtype)
+                eff_mask = (1.0 - alpha) + alpha * mask
+                enhanced = noisy_features * eff_mask
+            elif mcfg.output_mode in ("mel128", "mel80"):
+                out_bins = 128 if mcfg.output_mode == "mel128" else 80
+                mask = jax.nn.sigmoid(
+                    nn.Dense(
+                        out_bins,
+                        kernel_init=small_head_init,
+                        bias_init=nn.initializers.zeros,
+                        name="mask_head",
+                    )(h_head)
+                )
+                residual = nn.Dense(
+                    out_bins,
+                    kernel_init=small_head_init,
+                    bias_init=nn.initializers.zeros,
+                    name="residual_head",
+                )(h_head)
+                alpha = jnp.asarray(suppression_strength, dtype=noisy_features.dtype)
+                delta = residual - (1.0 - mask) * 2.0
+                enhanced = noisy_features + alpha * delta
+            else:
+                raise ValueError(f"Unsupported output_mode={mcfg.output_mode!r}")
 
         outputs["mask"] = mask
         outputs["enhanced"] = enhanced
