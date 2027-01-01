@@ -2,10 +2,12 @@ cff-version: 1.2.0
 title: "vflite: Open-Source Streaming & Offline VoiceFilter-Lite for Modern ASR"
 message: "If you use this software or its pretrained models, please cite the VoiceFilter-Lite paper series."
 type: software
+version: "0.1.0"
 authors:
   - family-names: Wang
     given-names: Quan
-    orcid: "https://orcid.org/0000-0001-7396-0835"
+    email: quanw@google.com
+    orcid: "https://orcid.org/0000-0001-5483-0243"
 repository-code: "https://github.com/wq2012/voicefilter-lite"
 url: "https://github.com/wq2012/voicefilter-lite"
 license: Apache-2.0

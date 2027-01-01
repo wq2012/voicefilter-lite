@@ -27,6 +27,149 @@ from vflite.configs import VFLiteConfig
 from vflite.speakers import SpeakerEncoder, l2_normalize, load_audio_16k
 
 
+@dataclass(frozen=True)
+class PretrainedVFLiteSpec:
+    """Registry metadata for a pretrained VoiceFilter-Lite checkpoint on HF Hub."""
+
+    model_id: str
+    hf_repo_id: str
+    onnx_fp32_filename: str
+    onnx_int8_filename: str
+    config_filename: str
+    output_mode: str
+    causal: bool
+    enable_aec: bool
+    speaker_encoder: str
+    license_tier: str
+    description: str
+
+
+DEFAULT_HF_REPO_ID = "wq2012/voicefilter-lite"
+
+
+def _spec(
+    model_id: str,
+    *,
+    output_mode: str,
+    causal: bool,
+    enable_aec: bool = False,
+    speaker_encoder: str = "flaxspeaker_base",
+    license_tier: str = "permissive",
+    description: str = "",
+) -> PretrainedVFLiteSpec:
+    return PretrainedVFLiteSpec(
+        model_id=model_id,
+        hf_repo_id=DEFAULT_HF_REPO_ID,
+        onnx_fp32_filename=f"models/{model_id}/model_fp32.onnx",
+        onnx_int8_filename=f"models/{model_id}/model_int8.onnx",
+        config_filename=f"models/{model_id}/config.yml",
+        output_mode=output_mode,
+        causal=causal,
+        enable_aec=enable_aec,
+        speaker_encoder=speaker_encoder,
+        license_tier=license_tier,
+        description=description,
+    )
+
+
+PRETRAINED_VFLITE_MODELS: Dict[str, PretrainedVFLiteSpec] = {
+    "v1_conformer_wav_causal_perm": _spec(
+        "v1_conformer_wav_causal_perm",
+        output_mode="waveform_crm",
+        causal=True,
+        description=(
+            "Flagship V1 causal 2D TF-UNet + Conditional Conformer (CRM, permissive)."
+        ),
+    ),
+    "v1_conformer_wav_noncausal_perm": _spec(
+        "v1_conformer_wav_noncausal_perm",
+        output_mode="waveform_crm",
+        causal=False,
+        description=(
+            "Flagship V1 non-causal 2D TF-UNet + Conditional Conformer (CRM, permissive)."
+        ),
+    ),
+    "v1_conformer_wav_causal_full": _spec(
+        "v1_conformer_wav_causal_full",
+        output_mode="waveform_crm",
+        causal=True,
+        license_tier="full_research",
+        description="Flagship V1 causal CRM trained on full multi-corpus research data.",
+    ),
+    "v1_conformer_mag_causal_perm": _spec(
+        "v1_conformer_mag_causal_perm",
+        output_mode="stft_mag",
+        causal=True,
+        description="V1 causal universal zero-iSTFT STFT-magnitude frontend (permissive).",
+    ),
+    "v1_conformer_mag_noncausal_perm": _spec(
+        "v1_conformer_mag_noncausal_perm",
+        output_mode="stft_mag",
+        causal=False,
+        description="V1 non-causal universal zero-iSTFT STFT-magnitude frontend (permissive).",
+    ),
+    "v1_conformer_mel128_noncausal_perm": _spec(
+        "v1_conformer_mel128_noncausal_perm",
+        output_mode="mel128",
+        causal=False,
+        description="V1 non-causal native 128-Mel frontend for Whisper / Qwen3-ASR (permissive).",
+    ),
+    "v1_lstm_mag_causal_perm": _spec(
+        "v1_lstm_mag_causal_perm",
+        output_mode="stft_mag",
+        causal=True,
+        description="Lightweight V1 causal LSTM universal STFT-magnitude frontend (permissive).",
+    ),
+    "v2_joint_aec_wav_causal_full": _spec(
+        "v2_joint_aec_wav_causal_full",
+        output_mode="waveform_crm",
+        causal=True,
+        enable_aec=True,
+        license_tier="full_research",
+        description="V2 causal Joint AEC + SE + TSE Conditional Conformer (full research).",
+    ),
+    "v1_scheme_b_adapter_wespeaker_resnet34": _spec(
+        "v1_scheme_b_adapter_wespeaker_resnet34",
+        output_mode="waveform_crm",
+        causal=True,
+        speaker_encoder="wespeaker_resnet34",
+        description="V1 causal CRM with Scheme B frozen backbone + WeSpeaker ResNet34-LM adapter.",
+    ),
+    "v1_scheme_b_adapter_wespeaker_campplus": _spec(
+        "v1_scheme_b_adapter_wespeaker_campplus",
+        output_mode="waveform_crm",
+        causal=True,
+        speaker_encoder="wespeaker_campplus",
+        description=(
+            "V1 causal CRM with Scheme B frozen backbone + WeSpeaker CAM++-LM adapter."
+        ),
+    ),
+    "v1_scheme_b_adapter_wespeaker_ecapa1024": _spec(
+        "v1_scheme_b_adapter_wespeaker_ecapa1024",
+        output_mode="waveform_crm",
+        causal=True,
+        speaker_encoder="wespeaker_ecapa1024",
+        description=(
+            "V1 causal CRM with Scheme B frozen backbone + WeSpeaker ECAPA-TDNN-1024 adapter."
+        ),
+    ),
+    "v1_scheme_a_flax_causal_perm": _spec(
+        "v1_scheme_a_flax_causal_perm",
+        output_mode="waveform_crm",
+        causal=True,
+        speaker_encoder="flaxspeaker_base",
+        description="Scheme A direct-conditioning ablation baseline (FlaxSpeaker Base).",
+    ),
+    "v1_scheme_a_wespeaker_causal_perm": _spec(
+        "v1_scheme_a_wespeaker_causal_perm",
+        output_mode="waveform_crm",
+        causal=True,
+        speaker_encoder="wespeaker_resnet34",
+        description="Scheme A standalone ablation baseline (WeSpeaker ResNet34-LM).",
+    ),
+}
+
+
 @dataclass
 class StreamingRuntimeState:
     """Combined DSP (STFT/iSTFT) + Neural Network cache state for real-time audio."""
@@ -81,6 +224,59 @@ class ONNXVoiceFilterLite:
             name for name in self.output_names if name.startswith("state_out_")
         )
         self.is_stateful = len(self.state_input_names) > 0
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        model_id: str = "v1_conformer_wav_causal_perm",
+        *,
+        quantized: bool = False,
+        speaker_encoder: Optional[SpeakerEncoder] = None,
+        auto_load_speaker_encoder: bool = False,
+        local_model_dir: Optional[Union[str, Path]] = None,
+        providers: Optional[Sequence[str]] = None,
+        intra_op_num_threads: int = 2,
+    ) -> "ONNXVoiceFilterLite":
+        """Load a pretrained ONNX VoiceFilter-Lite checkpoint from HF Hub or local dir."""
+        if model_id not in PRETRAINED_VFLITE_MODELS:
+            raise ValueError(
+                f"Unknown model_id={model_id!r}; available: "
+                f"{sorted(PRETRAINED_VFLITE_MODELS)}"
+            )
+        spec = PRETRAINED_VFLITE_MODELS[model_id]
+        onnx_rel = spec.onnx_int8_filename if quantized else spec.onnx_fp32_filename
+        if local_model_dir is not None:
+            base = Path(local_model_dir)
+            onnx_file = base / onnx_rel
+            cfg_file = base / spec.config_filename
+            if not onnx_file.is_file():
+                # Also allow pointing directly at a single model directory
+                alt_name = "model_int8.onnx" if quantized else "model_fp32.onnx"
+                onnx_file = base / alt_name
+                cfg_file = base / "config.yml"
+            onnx_path = str(onnx_file)
+            cfg_path = str(cfg_file)
+        else:
+            from huggingface_hub import hf_hub_download
+
+            onnx_path = hf_hub_download(repo_id=spec.hf_repo_id, filename=onnx_rel)
+            cfg_path = hf_hub_download(
+                repo_id=spec.hf_repo_id, filename=spec.config_filename
+            )
+
+        if speaker_encoder is None and auto_load_speaker_encoder:
+            from vflite.speakers import ONNXSpeakerEncoder
+
+            speaker_encoder = ONNXSpeakerEncoder.from_pretrained(
+                spec.speaker_encoder, providers=providers
+            )
+        return cls(
+            onnx_path,
+            cfg_path,
+            speaker_encoder=speaker_encoder,
+            providers=providers,
+            intra_op_num_threads=intra_op_num_threads,
+        )
 
     def init_stream_state(self, batch_size: int = 1) -> StreamingRuntimeState:
         """Allocate fresh zero-initialized DSP + ONNX streaming state."""

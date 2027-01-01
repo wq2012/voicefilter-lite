@@ -52,6 +52,7 @@ class SpeakerConfig:
             "flaxspeaker_xl": 256,
             "wespeaker_resnet34": 256,
             "wespeaker_campplus": 512,
+            "wespeaker_ecapa1024": 192,
         }
     )
     use_adapter: bool = True

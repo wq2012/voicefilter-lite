@@ -11,7 +11,7 @@ import numpy as np
 import soundfile as sf
 
 from vflite import __version__
-from vflite.runtime import ONNXVoiceFilterLite
+from vflite.runtime import ONNXVoiceFilterLite, PRETRAINED_VFLITE_MODELS
 from vflite.speakers import ONNXSpeakerEncoder, PRETRAINED_SPEAKER_ENCODERS
 
 
@@ -19,6 +19,18 @@ def _cmd_info(_args: argparse.Namespace) -> None:
     payload = {
         "package": "vflite",
         "version": __version__,
+        "pretrained_models": {
+            k: {
+                "hf_repo_id": v.hf_repo_id,
+                "output_mode": v.output_mode,
+                "causal": v.causal,
+                "enable_aec": v.enable_aec,
+                "speaker_encoder": v.speaker_encoder,
+                "license_tier": v.license_tier,
+                "description": v.description,
+            }
+            for k, v in PRETRAINED_VFLITE_MODELS.items()
+        },
         "speaker_encoders": {
             k: {
                 "family": v.family,
@@ -57,9 +69,17 @@ def _cmd_enhance(args: argparse.Namespace) -> None:
     else:
         raise SystemExit("Provide either --enroll-audio or --enroll-npz")
 
-    runner = ONNXVoiceFilterLite(
-        args.model_onnx, args.config, speaker_encoder=encoder
-    )
+    if args.model_onnx and args.config:
+        runner = ONNXVoiceFilterLite(
+            args.model_onnx, args.config, speaker_encoder=encoder
+        )
+    else:
+        runner = ONNXVoiceFilterLite.from_pretrained(
+            args.model,
+            quantized=args.quantized,
+            speaker_encoder=encoder,
+            local_model_dir=args.model_dir,
+        )
     res = runner.enhance(
         args.input,
         enrolled,
@@ -84,7 +104,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_info = sub.add_parser("info", help="Show version and supported speaker encoders.")
+    p_info = sub.add_parser("info", help="Show version, pretrained models, and speaker encoders.")
     p_info.set_defaults(func=_cmd_info)
 
     p_enroll = sub.add_parser("enroll", help="Extract speaker embedding(s) to .npz.")
@@ -95,8 +115,15 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p_enroll.set_defaults(func=_cmd_enroll)
 
     p_enh = sub.add_parser("enhance", help="Enhance audio or extract ASR features.")
-    p_enh.add_argument("--model-onnx", required=True)
-    p_enh.add_argument("--config", required=True)
+    p_enh.add_argument(
+        "--model",
+        default="v1_conformer_wav_causal_perm",
+        help="Pretrained HF model ID (ignored if --model-onnx and --config are provided).",
+    )
+    p_enh.add_argument("--quantized", action="store_true", help="Use INT8 ONNX checkpoint.")
+    p_enh.add_argument("--model-dir", default=None, help="Optional local pretrained model dir.")
+    p_enh.add_argument("--model-onnx", default=None)
+    p_enh.add_argument("--config", default=None)
     p_enh.add_argument("--input", required=True)
     p_enh.add_argument("--output", default=None)
     p_enh.add_argument("--output-features", default=None)

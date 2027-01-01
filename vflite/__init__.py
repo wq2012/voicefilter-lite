@@ -25,6 +25,12 @@ from vflite.configs import (
     TrainConfig,
     VFLiteConfig,
 )
+from vflite.runtime import (
+    ONNXVoiceFilterLite,
+    PRETRAINED_VFLITE_MODELS,
+    PretrainedVFLiteSpec,
+    StreamingRuntimeState,
+)
 from vflite.speakers import (
     CustomEmbeddingEncoder,
     ONNXSpeakerEncoder,
@@ -45,10 +51,14 @@ __all__ = [
     "LossConfig",
     "ModelConfig",
     "ONNXSpeakerEncoder",
+    "ONNXVoiceFilterLite",
     "PRETRAINED_SPEAKER_ENCODERS",
+    "PRETRAINED_VFLITE_MODELS",
+    "PretrainedVFLiteSpec",
     "SpeakerConfig",
     "SpeakerEncoder",
     "SpeakerEncoderSpec",
+    "StreamingRuntimeState",
     "StreamingSTFTState",
     "TrainConfig",
     "VFLiteConfig",

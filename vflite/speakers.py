@@ -16,6 +16,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple, Union
+import warnings
 
 import numpy as np
 from scipy import signal
@@ -222,6 +223,15 @@ PRETRAINED_SPEAKER_ENCODERS: Dict[str, SpeakerEncoderSpec] = {
         license_name="CC-BY-4.0",
         tier="lightweight",
     ),
+    "wespeaker_ecapa1024": SpeakerEncoderSpec(
+        encoder_id="wespeaker_ecapa1024",
+        family="wespeaker",
+        hf_repo_id="Wespeaker/wespeaker-voxceleb-ecapa-tdnn1024-LM",
+        onnx_filename="voxceleb_ECAPA1024_LM.onnx",
+        embedding_dim=192,
+        license_name="CC-BY-4.0",
+        tier="quality",
+    ),
 }
 
 
@@ -283,6 +293,21 @@ class ONNXSpeakerEncoder(SpeakerEncoder):
             raise ValueError(f"Unsupported speaker encoder family: {family!r}")
         self.encoder_id = encoder_id
         self.sample_rate = int(sample_rate)
+
+        if "campplus" in self.encoder_id.lower() or "cam++" in self.onnx_path.lower():
+            try:
+                ver_parts = tuple(int(p) for p in ort.__version__.split(".")[:2])
+            except Exception:
+                ver_parts = (0, 0)
+            if ver_parts < (1, 24):
+                warnings.warn(
+                    f"onnxruntime=={ort.__version__} is known to miscompile "
+                    f"WeSpeaker CAM++-LM dynamic pooling nodes, degrading speaker "
+                    f"discrimination. Upgrade to onnxruntime>=1.24 (verified on 1.32) "
+                    f"or use flaxspeaker_base / wespeaker_resnet34 / wespeaker_ecapa1024.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
 
         sess_opts = ort.SessionOptions()
         sess_opts.intra_op_num_threads = int(intra_op_num_threads)

@@ -97,3 +97,55 @@ def test_onnx_export_and_zero_jax_streaming_runtime(tmp_path, output_mode, causa
         stream_wav = stream_wav[: wav.shape[0]]
         diff = float(np.max(np.abs(offline_res["waveform"] - stream_wav)))
         assert diff < 1e-4, f"ONNX streaming vs offline waveform diff too large: {diff}"
+
+
+def test_pretrained_model_registry_and_cli_info(capsys):
+    import json
+
+    from vflite import PRETRAINED_VFLITE_MODELS
+    from vflite.__main__ import main as cli_main
+
+    assert "v1_conformer_wav_causal_perm" in PRETRAINED_VFLITE_MODELS
+    assert "v2_joint_aec_wav_causal_full" in PRETRAINED_VFLITE_MODELS
+    assert "v1_scheme_b_adapter_wespeaker_campplus" in PRETRAINED_VFLITE_MODELS
+    for mid, spec in PRETRAINED_VFLITE_MODELS.items():
+        assert spec.model_id == mid
+        assert spec.onnx_fp32_filename.endswith("model_fp32.onnx")
+        assert spec.onnx_int8_filename.endswith("model_int8.onnx")
+        assert spec.config_filename.endswith("config.yml")
+
+    cli_main(["info"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["package"] == "vflite"
+    assert "v1_conformer_wav_causal_perm" in payload["pretrained_models"]
+    assert "flaxspeaker_base" in payload["speaker_encoders"]
+    assert "wespeaker_ecapa1024" in payload["speaker_encoders"]
+
+
+def test_zero_audio_scheme_b_adapter_alignment():
+    from vflite.adapter_align import align_swappable_speaker_adapter
+    from vflite.layers import SwappableSpeakerAdapter
+
+    rng = np.random.default_rng(7)
+    ad = SwappableSpeakerAdapter(adapter_dim=32)
+    base_params = ad.init(jax.random.PRNGKey(0), jnp.ones((2, 64), dtype=jnp.float32))["params"]
+
+    # Synthetic correlated 80-D source encoder preserving full 64-D subspace + mild noise
+    y = rng.normal(size=(300, 64)).astype(np.float32)
+    y /= np.linalg.norm(y, axis=-1, keepdims=True)
+    proj = rng.normal(size=(64, 80)).astype(np.float32)
+    x = y @ proj + 0.05 * rng.normal(size=(300, 80)).astype(np.float32)
+    x /= np.linalg.norm(x, axis=-1, keepdims=True)
+
+    aligned, metrics = align_swappable_speaker_adapter(
+        base_params,
+        x,
+        y,
+        adapter_dim=32,
+        ridge_lambda=0.1,
+        refine_steps=20,
+        val_fraction=0.2,
+    )
+    assert aligned["proj_in"]["kernel"].shape == (80, 32)
+    assert metrics["closed_form_val_cos_128d"] > 0.90
+    assert metrics["final_val_cos_128d"] > 0.90
