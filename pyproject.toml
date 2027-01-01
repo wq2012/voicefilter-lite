@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vflite"
-version = "0.1.0"
+version = "0.1.1"
 description = "Open-source streaming & offline VoiceFilter-Lite for target speaker extraction, multi-user speech enhancement, and modern ASR frontends (JAX/Flax training, zero-JAX ONNX/TFLite deployment)."
 readme = "README.md"
 requires-python = ">=3.10"

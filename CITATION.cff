@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: "vflite: Open-Source Streaming & Offline VoiceFilter-Lite for Modern ASR"
 message: "If you use this software or its pretrained models, please cite the VoiceFilter-Lite paper series."
 type: software
-version: "0.1.0"
+version: "0.1.1"
 authors:
   - family-names: Wang
     given-names: Quan
