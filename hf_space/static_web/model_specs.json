@@ -1,0 +1,824 @@
+{
+  "speaker_encoder": {
+    "id": "flaxspeaker_base",
+    "label": "FlaxSpeaker Base-Diar (INT8 \u00b7 8.6 MB \u00b7 Apache-2.0)",
+    "url": "https://huggingface.co/wq2012/univ_full_eres2conformer_base_diar/resolve/main/model_int8.onnx",
+    "embedding_dim": 256
+  },
+  "models": [
+    {
+      "id": "v1_conformer_wav_causal_perm",
+      "label": "V1 Causal Conformer CRM (Flagship \u00b7 Permissive)",
+      "output_mode": "waveform_crm",
+      "causal": true,
+      "enable_aec": false,
+      "size_mb": "8.5 MB",
+      "wasm_speed": "2.15\u00d7 RT",
+      "description": "Recommended streaming V1 model (Apache-2.0 commercial-clean).",
+      "url": "https://huggingface.co/wq2012/voicefilter-lite/resolve/main/models/v1_conformer_wav_causal_perm/model_int8.onnx",
+      "state_inputs": [
+        {
+          "name": "state_in_00",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_01",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_02",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_03",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_04",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_05",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_06",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_07",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_08",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_09",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_10",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_11",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_12",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_13",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_14",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_15",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_16",
+          "shape": [
+            1,
+            2,
+            257,
+            80
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_17",
+          "shape": [
+            1,
+            2,
+            129,
+            112
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_18",
+          "shape": [
+            1,
+            2,
+            65,
+            128
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_19",
+          "shape": [
+            1,
+            2,
+            33,
+            96
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_20",
+          "shape": [
+            1,
+            2,
+            257,
+            4
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_21",
+          "shape": [
+            1,
+            2,
+            257,
+            32
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_22",
+          "shape": [
+            1,
+            2,
+            129,
+            48
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_23",
+          "shape": [
+            1,
+            2,
+            65,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_24",
+          "shape": [
+            1,
+            2,
+            33,
+            64
+          ],
+          "dtype": "float32"
+        }
+      ]
+    },
+    {
+      "id": "v2_joint_aec_wav_causal_full",
+      "label": "V2 Joint AEC + TSE Conformer CRM (Causal)",
+      "output_mode": "waveform_crm",
+      "causal": true,
+      "enable_aec": true,
+      "size_mb": "8.5 MB",
+      "wasm_speed": "1.53\u00d7 RT",
+      "description": "Unified echo cancellation + target speaker extraction with far-end reference.",
+      "url": "https://huggingface.co/wq2012/voicefilter-lite/resolve/main/models/v2_joint_aec_wav_causal_full/model_int8.onnx",
+      "state_inputs": [
+        {
+          "name": "state_in_00",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_01",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_02",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_03",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_04",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_05",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_06",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_07",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_08",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_09",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_10",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_11",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_12",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_13",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_14",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_15",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_16",
+          "shape": [
+            1,
+            2,
+            257,
+            80
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_17",
+          "shape": [
+            1,
+            2,
+            129,
+            112
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_18",
+          "shape": [
+            1,
+            2,
+            65,
+            128
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_19",
+          "shape": [
+            1,
+            2,
+            33,
+            96
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_20",
+          "shape": [
+            1,
+            2,
+            257,
+            12
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_21",
+          "shape": [
+            1,
+            2,
+            257,
+            32
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_22",
+          "shape": [
+            1,
+            2,
+            129,
+            48
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_23",
+          "shape": [
+            1,
+            2,
+            65,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_24",
+          "shape": [
+            1,
+            2,
+            33,
+            64
+          ],
+          "dtype": "float32"
+        }
+      ]
+    },
+    {
+      "id": "v1_scheme_a_flax_causal_perm",
+      "label": "V1 Scheme-A FlaxSpeaker Direct (Best WER)",
+      "output_mode": "waveform_crm",
+      "causal": true,
+      "enable_aec": false,
+      "size_mb": "9.5 MB",
+      "wasm_speed": "1.90\u00d7 RT",
+      "description": "Highest 4-ASR accuracy (+5.12 dB SI-SDRi, 17.8% Qwen3 WER).",
+      "url": "https://huggingface.co/wq2012/voicefilter-lite/resolve/main/models/v1_scheme_a_flax_causal_perm/model_int8.onnx",
+      "state_inputs": [
+        {
+          "name": "state_in_00",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_01",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_02",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_03",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_04",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_05",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_06",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_07",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_08",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_09",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_10",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_11",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_12",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_13",
+          "shape": [
+            1,
+            100,
+            4,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_14",
+          "shape": [
+            1
+          ],
+          "dtype": "int32"
+        },
+        {
+          "name": "state_in_15",
+          "shape": [
+            1,
+            6,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_16",
+          "shape": [
+            1,
+            2,
+            257,
+            80
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_17",
+          "shape": [
+            1,
+            2,
+            129,
+            112
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_18",
+          "shape": [
+            1,
+            2,
+            65,
+            128
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_19",
+          "shape": [
+            1,
+            2,
+            33,
+            96
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_20",
+          "shape": [
+            1,
+            2,
+            257,
+            4
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_21",
+          "shape": [
+            1,
+            2,
+            257,
+            32
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_22",
+          "shape": [
+            1,
+            2,
+            129,
+            48
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_23",
+          "shape": [
+            1,
+            2,
+            65,
+            64
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_24",
+          "shape": [
+            1,
+            2,
+            33,
+            64
+          ],
+          "dtype": "float32"
+        }
+      ]
+    },
+    {
+      "id": "v1_conformer_wav_noncausal_perm",
+      "label": "V1 Non-Causal Conformer CRM (Offline)",
+      "output_mode": "waveform_crm",
+      "causal": false,
+      "enable_aec": false,
+      "size_mb": "8.5 MB",
+      "wasm_speed": "1.71\u00d7 RT",
+      "description": "Full-utterance non-causal attention for offline batch ASR.",
+      "url": "https://huggingface.co/wq2012/voicefilter-lite/resolve/main/models/v1_conformer_wav_noncausal_perm/model_int8.onnx",
+      "state_inputs": []
+    },
+    {
+      "id": "v1_lstm_mag_causal_perm",
+      "label": "V1 Ultra-Light Causal LSTM (Univ. Mag)",
+      "output_mode": "stft_mag",
+      "causal": true,
+      "enable_aec": false,
+      "size_mb": "7.6 MB",
+      "wasm_speed": "3.06\u00d7 RT",
+      "description": "Fastest browser WASM runtime; universal STFT-magnitude output.",
+      "url": "https://huggingface.co/wq2012/voicefilter-lite/resolve/main/models/v1_lstm_mag_causal_perm/model_int8.onnx",
+      "state_inputs": [
+        {
+          "name": "state_in_00",
+          "shape": [
+            1,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_01",
+          "shape": [
+            1,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_02",
+          "shape": [
+            1,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_03",
+          "shape": [
+            1,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_04",
+          "shape": [
+            1,
+            256
+          ],
+          "dtype": "float32"
+        },
+        {
+          "name": "state_in_05",
+          "shape": [
+            1,
+            256
+          ],
+          "dtype": "float32"
+        }
+      ]
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 [![Python application](https://github.com/wq2012/voicefilter-lite/actions/workflows/python-app.yml/badge.svg)](https://github.com/wq2012/voicefilter-lite/actions/workflows/python-app.yml)
 [![PyPI](https://img.shields.io/pypi/v/vflite.svg)](https://pypi.org/project/vflite/)
 [![Hugging Face Models](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-13%20Models-blue)](https://huggingface.co/wq2012/voicefilter-lite)
+[![Live Browser Demo](https://img.shields.io/badge/%F0%9F%A4%97%20Live%20Demo-Browser%20WASM%20Space-0E6B68)](https://huggingface.co/spaces/wq2012/voicefilter-lite)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 > **This is not an officially supported Google product.**
@@ -178,7 +179,8 @@ python scripts/align_speaker_adapter.py \
 
 ## Demo & Testing
 
-- **Interactive Gradio Demo (Local CPU)**: Run `python hf_space/app.py` (supports all V1/V2 checkpoints, multi-user enrollment, and spectrogram visualization).
+- **Live In-Browser Demo (Zero-Server ONNX WASM)**: [huggingface.co/spaces/wq2012/voicefilter-lite](https://huggingface.co/spaces/wq2012/voicefilter-lite) — runs `FlaxSpeaker Base INT8` + `vflite` INT8 checkpoints (`V1 Causal`, `V2 Joint AEC`, `Scheme-A`, `Non-Causal`, `Ultra-Light LSTM`) completely inside your browser at `~0.4×` real time with 6 held-out acoustic scenarios, synced A/B playback, microphone recording, and custom file uploads.
+- **Local Gradio CPU Demo**: Run `python hf_space/app.py` (supports all V1/V2 checkpoints, multi-user enrollment, and spectrogram visualization).
 - **Unit Tests & Streaming Parity Suite**:
   ```bash
   pip install -e ".[train,export,dev]"

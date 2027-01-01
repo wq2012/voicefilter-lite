@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoiceFilter-Lite (vflite) — In-Browser Streaming TSE &amp; Joint AEC Demo</title>
+  <meta
+    name="description"
+    content="Pure-browser ONNX Runtime Web (WASM) demo for VoiceFilter-Lite (vflite): streaming single/multi-user target speaker extraction (V1) and joint acoustic echo cancellation (V2) powered by FlaxSpeaker."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <h1 class="hero-title">VoiceFilter-Lite <code>vflite</code></h1>
+          <p class="hero-subtitle">
+            Open-source streaming &amp; offline <strong>Target Speaker Extraction (V1 multi-user)</strong>
+            and <strong>Joint Acoustic Echo Cancellation (V2 Joint-AEC)</strong> running 100% locally
+            in your browser via ONNX Runtime Web (WASM).
+          </p>
+        </div>
+        <div class="hero-actions">
+          <a class="link-chip" href="https://github.com/wq2012/voicefilter-lite" target="_blank" rel="noopener">
+            GitHub
+          </a>
+          <a class="link-chip" href="https://huggingface.co/wq2012/voicefilter-lite" target="_blank" rel="noopener">
+            13 HF Models
+          </a>
+          <a class="link-chip" href="https://pypi.org/project/vflite/" target="_blank" rel="noopener">
+            PyPI
+          </a>
+          <a class="link-chip" href="https://github.com/wq2012/FlaxSpeaker" target="_blank" rel="noopener">
+            FlaxSpeaker
+          </a>
+          <button id="copy-install-btn" class="install-chip" type="button" title="Copy pip install command">
+            <span>pip install vflite</span>
+            <span id="copy-install-tag" class="copy-tag">Copy</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="runtime-banner">
+        <div>
+          <strong>Zero-Server Privacy:</strong> All speaker embeddings (FlaxSpeaker Base INT8, 8.6 MB)
+          and separation checkpoints (7.6–9.5 MB INT8) execute directly on your CPU — audio never leaves your browser.
+        </div>
+        <div class="runtime-facts">
+          <span>Apache-2.0</span>
+          <span>5 WASM-verified INT8 models</span>
+          <span>Zero JAX / PyTorch</span>
+        </div>
+      </div>
+    </header>
+
+    <nav class="mode-tabs" role="tablist" aria-label="Demo mode">
+      <button id="tab-showcase" class="mode-tab active" role="tab" aria-selected="true" type="button">
+        1. Real-World Showcase (6 Held-Out Scenarios)
+      </button>
+      <button id="tab-studio" class="mode-tab" role="tab" aria-selected="false" type="button">
+        2. Live Browser Studio (Upload / Mic)
+      </button>
+    </nav>
+
+    <!-- PANEL 1: CURATED REAL-WORLD SHOWCASE -->
+    <main id="panel-showcase" role="tabpanel" aria-labelledby="tab-showcase">
+      <div class="section-heading">
+        <h2>Held-Out Multi-Condition Showcase</h2>
+        <p>Select a scenario to switch A/B audio mid-playback, inspect spectrograms, and compare real Streaming ASR transcripts.</p>
+      </div>
+
+      <div id="scenario-grid" class="scenario-grid" aria-label="Acoustic scenarios"></div>
+
+      <section class="stage-card" aria-live="polite">
+        <div class="stage-header">
+          <div>
+            <h3 id="sc-title" class="stage-title">Loading showcase…</h3>
+            <p id="sc-subtitle" class="stage-sub"></p>
+          </div>
+          <div class="stage-meta-row">
+            <span id="sc-model-tag" class="tag"></span>
+            <span id="sc-metric-tag" class="metric-pill"></span>
+            <button id="sc-rerun-wasm-btn" class="btn btn-primary" type="button">
+              Verify Live in Browser (WASM)
+            </button>
+          </div>
+        </div>
+
+        <div class="ab-bar">
+          <div class="ab-toggle-group" role="group" aria-label="Synced A/B audio switch">
+            <button id="sc-ab-noisy" class="ab-btn active-noisy" type="button">A · Original Mixture</button>
+            <button id="sc-ab-enh" class="ab-btn" type="button">B · Extracted Speech</button>
+          </div>
+          <div class="ab-controls">
+            <audio id="sc-player" controls preload="auto"></audio>
+          </div>
+        </div>
+
+        <div class="spec-grid">
+          <div class="spec-box">
+            <div class="spec-label">
+              <span>Input Mixture Spectrogram</span>
+              <span id="sc-mix-rms">—</span>
+            </div>
+            <canvas id="sc-canvas-mix" class="spec-canvas" aria-label="Input mixture spectrogram"></canvas>
+          </div>
+          <div class="spec-box">
+            <div class="spec-label">
+              <span>VoiceFilter-Lite Extracted Spectrogram</span>
+              <span id="sc-enh-rms">—</span>
+            </div>
+            <canvas id="sc-canvas-enh" class="spec-canvas" aria-label="Extracted target speech spectrogram"></canvas>
+          </div>
+        </div>
+
+        <div class="asr-block">
+          <div class="asr-header">
+            <h3>Real Downstream Streaming ASR Transcripts</h3>
+            <div id="sc-gt-line" class="gt-line"></div>
+          </div>
+          <div class="asr-cols">
+            <div class="asr-card before">
+              <div class="asr-card-title">Before (Raw Mixture)</div>
+              <p class="asr-row"><code>Zipformer</code><span id="sc-zipf-before">—</span></p>
+              <p class="asr-row"><code>Nemotron-0.6B</code><span id="sc-nemo-before">—</span></p>
+            </div>
+            <div class="asr-card after">
+              <div class="asr-card-title">After (vflite INT8 Frontend)</div>
+              <p class="asr-row"><code>Zipformer</code><span id="sc-zipf-after">—</span></p>
+              <p class="asr-row"><code>Nemotron-0.6B</code><span id="sc-nemo-after">—</span></p>
+            </div>
+          </div>
+        </div>
+
+        <div id="sc-aux-tracks" class="aux-tracks"></div>
+      </section>
+    </main>
+
+    <!-- PANEL 2: LIVE IN-BROWSER ONNX WASM STUDIO -->
+    <section id="panel-studio" class="panel-hidden" role="tabpanel" aria-labelledby="tab-studio">
+      <div class="section-heading">
+        <h2>Live In-Browser ONNX Runtime Web Studio</h2>
+        <p>Upload WAV/MP3/FLAC/OGG files, record from your microphone, or load any preset and run real INT8 inference on your CPU.</p>
+      </div>
+
+      <div class="studio-layout">
+        <!-- Left column: Inputs & Model Controls -->
+        <div class="stage-card">
+          <div class="form-group">
+            <label for="studio-model-select">
+              <span>Pretrained VoiceFilter-Lite Model (INT8 ONNX)</span>
+              <span id="studio-cache-hint" class="hint">Downloads once from HF Hub</span>
+            </label>
+            <select id="studio-model-select" class="studio-select"></select>
+            <p id="studio-model-desc" class="model-desc"></p>
+          </div>
+
+          <div class="form-group">
+            <label>
+              <span>Load Preset Into Studio (Optional)</span>
+              <span class="hint">Or upload / record below</span>
+            </label>
+            <select id="studio-preset-select" class="studio-select">
+              <option value="">— Choose a held-out preset to populate inputs —</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label>
+              <span>Noisy / Overlapping Mixture Audio (Required)</span>
+              <span class="hint">Auto-resampled to 16 kHz mono</span>
+            </label>
+            <div id="slot-mix" class="audio-slot">
+              <div class="slot-row">
+                <span id="label-mix" class="slot-file-label">No audio loaded</span>
+                <div class="slot-actions">
+                  <label class="file-btn">Upload<input id="file-mix" type="file" accept="audio/*" /></label>
+                  <button id="rec-mix" class="btn btn-rec" type="button">Record</button>
+                </div>
+              </div>
+              <audio id="preview-mix" controls class="panel-hidden" style="width:100%;height:32px;"></audio>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>
+              <span>Enrolled Target Speaker(s) (1–4 clips, 3–10 s each)</span>
+              <button id="add-enroll-btn" class="btn btn-secondary" type="button" style="padding:4px 10px;font-size:0.77rem;">
+                + Add Speaker
+              </button>
+            </label>
+            <div id="enroll-slots-container" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
+
+          <div id="ref-group" class="form-group">
+            <label>
+              <span>Far-End Loudspeaker Reference Audio</span>
+              <span id="ref-hint" class="hint">Used by V2 Joint AEC model</span>
+            </label>
+            <div id="slot-ref" class="audio-slot">
+              <div class="slot-row">
+                <span id="label-ref" class="slot-file-label">Optional (far-end echo playback)</span>
+                <div class="slot-actions">
+                  <label class="file-btn">Upload<input id="file-ref" type="file" accept="audio/*" /></label>
+                  <button id="rec-ref" class="btn btn-rec" type="button">Record</button>
+                  <button id="clear-ref" class="btn btn-secondary panel-hidden" type="button" style="padding:5px 9px;font-size:0.76rem;">Clear</button>
+                </div>
+              </div>
+              <audio id="preview-ref" controls class="panel-hidden" style="width:100%;height:32px;"></audio>
+            </div>
+          </div>
+
+          <button id="run-studio-btn" class="btn btn-primary" type="button" style="width:100%;padding:11px 16px;">
+            Extract Target Speech in Browser (ONNX WASM)
+          </button>
+
+          <div id="studio-progress" class="progress-wrap panel-hidden">
+            <div id="studio-progress-text" class="progress-text">Initializing…</div>
+            <div class="progress-track">
+              <div id="studio-progress-fill" class="progress-fill"></div>
+            </div>
+          </div>
+          <div id="studio-error" class="error-box panel-hidden"></div>
+        </div>
+
+        <!-- Right column: Live Output, Telemetry & Spectrograms -->
+        <div class="stage-card">
+          <div class="stage-header" style="margin-bottom:14px;padding-bottom:12px;">
+            <div>
+              <h3 class="stage-title">Live WASM Extraction Output</h3>
+              <p id="studio-out-sub" class="stage-sub">Run extraction to listen, compare A/B, inspect spectrograms, and download WAV.</p>
+            </div>
+            <a id="download-wav-btn" class="btn btn-secondary panel-hidden" download="vflite_extracted.wav">
+              Download WAV
+            </a>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="tele-box">
+              <div class="tele-k">Spk Embed</div>
+              <div id="tele-embed" class="tele-v">—</div>
+            </div>
+            <div class="tele-box">
+              <div class="tele-k">TSE WASM</div>
+              <div id="tele-tse" class="tele-v">—</div>
+            </div>
+            <div class="tele-box">
+              <div class="tele-k">Browser RTF</div>
+              <div id="tele-rtf" class="tele-v">—</div>
+            </div>
+            <div class="tele-box">
+              <div class="tele-k">RMS Delta</div>
+              <div id="tele-rms" class="tele-v">—</div>
+            </div>
+          </div>
+
+          <div id="studio-ab-bar" class="ab-bar panel-hidden">
+            <div class="ab-toggle-group" role="group" aria-label="Studio A/B audio switch">
+              <button id="st-ab-noisy" class="ab-btn" type="button">A · Mixture</button>
+              <button id="st-ab-enh" class="ab-btn active-clean" type="button">B · Extracted</button>
+            </div>
+            <div class="ab-controls">
+              <audio id="st-player" controls></audio>
+            </div>
+          </div>
+
+          <div class="spec-grid" style="grid-template-columns:1fr;margin-bottom:0;">
+            <div class="spec-box">
+              <div class="spec-label">
+                <span>Input Mixture Spectrogram</span>
+                <span id="st-mix-rms">—</span>
+              </div>
+              <canvas id="st-canvas-mix" class="spec-canvas" aria-label="Studio input spectrogram"></canvas>
+            </div>
+            <div class="spec-box">
+              <div class="spec-label">
+                <span>Extracted Target Speech Spectrogram</span>
+                <span id="st-enh-rms">—</span>
+              </div>
+              <canvas id="st-canvas-enh" class="spec-canvas" aria-label="Studio output spectrogram"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer-band">
+      <div>
+        <strong>Verified 4-ASR Benchmark (360 held-out clips × 9 conditions):</strong>
+        Causal V1 reduces noisy WER by 40.9%–62.0% relative (+5.12 dB SI-SDRi); V2 Joint-AEC cuts 0 dB loudspeaker echo WER by 65.6%–86.1% (+9.96 dB SI-SDRi); 8.1 MB INT8 ONNX matches FP32 within +0.28 pp.
+      </div>
+      <div>
+        Apache-2.0 Open-Source Project · Powered by <a href="https://github.com/wq2012/FlaxSpeaker" target="_blank" rel="noopener">FlaxSpeaker</a> &amp; ONNX Runtime Web · Not an officially supported Google product.
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    // Dynamically load onnxruntime-web (supports ?ortBase=/ort/ for local testing, CDN by default)
+    window.__VFL_ORT_BASE__ =
+      new URLSearchParams(window.location.search).get("ortBase") ||
+      "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/";
+  </script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
