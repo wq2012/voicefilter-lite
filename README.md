@@ -3,7 +3,6 @@
 [![Python application](https://github.com/wq2012/voicefilter-lite/actions/workflows/python-app.yml/badge.svg)](https://github.com/wq2012/voicefilter-lite/actions/workflows/python-app.yml)
 [![PyPI](https://img.shields.io/pypi/v/vflite.svg)](https://pypi.org/project/vflite/)
 [![Hugging Face Models](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-13%20Models-blue)](https://huggingface.co/wq2012/voicefilter-lite)
-[![Gradio Space](https://img.shields.io/badge/%F0%9F%A4%97%20Demo-Gradio%20Space-orange)](https://huggingface.co/spaces/wq2012/voicefilter-lite)
 [![Technical Report](https://img.shields.io/badge/Paper-Survey%20%26%20Tech%20Report-b31b1b.svg)](https://github.com/wq2012/papers/tree/main/voicefilter_lite)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
@@ -181,7 +180,7 @@ python scripts/align_speaker_adapter.py \
 ## Companion Paper & Testing
 
 - **Survey & Technical Report**: [Target Speaker Extraction for Modern Speech Recognition: A Survey and Open `vflite` (VoiceFilter-Lite) Benchmark](https://github.com/wq2012/papers/tree/main/voicefilter_lite) (full taxonomy, architectural ablations, training curves, and 19-run benchmark tables).
-- **Interactive Demo**: [Hugging Face Gradio Space (`wq2012/voicefilter-lite`)](https://huggingface.co/spaces/wq2012/voicefilter-lite).
+- **Interactive Gradio Demo (Local CPU)**: Run `python hf_space/app.py` (supports all V1/V2 checkpoints, multi-user enrollment, and spectrogram visualization).
 - **Unit Tests & Streaming Parity Suite**:
   ```bash
   pip install -e ".[train,export,dev]"

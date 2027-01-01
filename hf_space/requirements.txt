@@ -1,0 +1,4 @@
+vflite>=0.1.0
+onnxruntime>=1.24.0
+gradio>=5.0
+matplotlib>=3.8
