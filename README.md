@@ -108,6 +108,14 @@ All numbers below are measured directly on the deterministic 360-utterance, 9-co
 - **Whisper `large-v3-turbo`** (128-Mel offline multilingual)
 - **`Qwen3-ASR-0.6B`** (128-Mel offline audio-LLM ASR)
 
+**Metrics Guide** (`⬆️` higher is better, `⬇️` lower is better):
+- **`Zipformer / Nemotron / Whisper / Qwen3 WER (%) ⬇️`**: Downstream **Word Error Rate** on the enhanced speech across all 4 ASR engines (averaged over the target-present conditions; `Mean 4-ASR WER` is the unweighted mean across the 4 ASRs).
+- **`Absent FA (w/utt) ⬇️`**: **Target-Absent False Alarm** — average number of spurious ASR words hallucinated per utterance when the enrolled target speaker is *not* speaking (measures non-target speech suppression).
+- **`SI-SDRi (dB) ⬆️`**: **Scale-Invariant Signal-to-Distortion Ratio improvement** over the unprocessed noisy mixture (in decibels; higher = cleaner waveform separation).
+- **`STOI ⬆️`**: **Short-Time Objective Intelligibility** score in `[0, 1]` (higher = more intelligible speech).
+- **`ONNX FP32/INT8 (MB) ⬇️` & `CPU RTF ⬇️`**: Exported ONNX model sizes (FP32 vs. dynamic INT8, in MB) and single-stream CPU **Real-Time Factor** (`compute_time / audio_duration`; `< 1.0` runs faster than real time).
+- **`aec_0db` Condition**: Acoustic echo cancellation stress test with a `0 dB` far-end loudspeaker echo mixed into the microphone signal (`V2 Joint-AEC` receives the far-end reference waveform; `V1` does not).
+
 ![Downstream 4-ASR WER and Target-Absent Suppression](docs/assets/fig1_4asr_wer_comparison.png)
 
 | Model / System | Zipformer WER (%) ⬇️ | Nemotron WER (%) ⬇️ | Whisper WER (%) ⬇️ | Qwen3 WER (%) ⬇️ | Absent FA (w/utt) ⬇️ | SI-SDRi (dB) ⬆️ | STOI ⬆️ | ONNX FP32/INT8 (MB) ⬇️ | CPU RTF ⬇️ |
