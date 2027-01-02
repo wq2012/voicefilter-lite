@@ -110,7 +110,7 @@ All numbers below are measured directly on the deterministic 360-utterance, 9-co
 
 ![Downstream 4-ASR WER and Target-Absent Suppression](docs/assets/fig1_4asr_wer_comparison.png)
 
-| Model / System | Zipformer WER (%) | Nemotron WER (%) | Whisper WER (%) | Qwen3 WER (%) | Absent FA (w/utt) | SI-SDRi (dB) | STOI | ONNX FP32/INT8 (MB) | CPU RTF |
+| Model / System | Zipformer WER (%) ⬇️ | Nemotron WER (%) ⬇️ | Whisper WER (%) ⬇️ | Qwen3 WER (%) ⬇️ | Absent FA (w/utt) ⬇️ | SI-SDRi (dB) ⬆️ | STOI ⬆️ | ONNX FP32/INT8 (MB) ⬇️ | CPU RTF ⬇️ |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Oracle Clean | 4.55 | 3.64 | 4.66 | 2.89 | 0.25 | -- | -- | -- | -- |
 | Unprocessed (Noisy) | 46.83 | 51.24 | 29.03 | 46.80 | 13.83 | -- | 0.757 | -- | -- |
@@ -132,7 +132,7 @@ All numbers below are measured directly on the deterministic 360-utterance, 9-co
 
 ![Multi-User Scaling and V2 Joint AEC](docs/assets/fig2_multiuser_and_aec.png)
 
-| System | `aec_0db` SI-SDRi | Zipformer WER (%) | Nemotron WER (%) | Whisper WER (%) | Qwen3 WER (%) | Clean Speech Mean WER (%) |
+| System | `aec_0db` SI-SDRi ⬆️ | Zipformer WER (%) ⬇️ | Nemotron WER (%) ⬇️ | Whisper WER (%) ⬇️ | Qwen3 WER (%) ⬇️ | Clean Speech Mean WER (%) ⬇️ |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Oracle Clean | -- | 6.77 | 3.03 | 4.99 | 2.67 | 3.27 |
 | Unprocessed (`0 dB` echo) | -- | 61.14 | 42.25 | 26.92 | 51.34 | 3.27 |
@@ -157,7 +157,7 @@ python scripts/align_speaker_adapter.py \
   --config-out exports/my_custom_adapter/config.yml
 ```
 
-| Adaptation Paradigm | Speaker Encoder | Trainable Params | SI-SDRi (dB) | Mean 4-ASR WER (%) | Mean Absent FA |
+| Adaptation Paradigm | Speaker Encoder | Trainable Params ⬇️ | SI-SDRi (dB) ⬆️ | Mean 4-ASR WER (%) ⬇️ | Mean Absent FA ⬇️ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | Scheme A (Full 30k-step Train) | FlaxSpeaker Base (256-D) | 8.53M (100%) | +5.12 | **21.64** | 5.56 |
 | Scheme B (Base Backbone) | FlaxSpeaker Base (256-D) | 7.59M (100%) | +4.64 | 23.06 | 5.27 |
@@ -169,7 +169,7 @@ python scripts/align_speaker_adapter.py \
 
 ### FP32 vs. INT8 ONNX Quantization Parity
 
-| Checkpoint | Precision | ONNX Size | SI-SDRi (dB) | Mean 4-ASR WER (%) |
+| Checkpoint | Precision | ONNX Size ⬇️ | SI-SDRi (dB) ⬆️ | Mean 4-ASR WER (%) ⬇️ |
 | :--- | :---: | ---: | ---: | ---: |
 | `v1_conformer_wav_causal_perm` | FP32 / **INT8** | 29.4 MB / **8.1 MB** | +4.64 / **+4.63** | 23.06 / **23.34** (`+0.28 pp`) |
 | `v2_joint_aec_wav_causal_full` | FP32 / **INT8** | 29.5 MB / **8.1 MB** | +4.24 / **+4.25** | 25.89 / **25.55** (`-0.34 pp`) |
